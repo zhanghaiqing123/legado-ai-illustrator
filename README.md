@@ -2,7 +2,7 @@
 
 在开源阅读 **Legado 3.26.042717** 基础上做的二次开发版本：把「云端 LLM 配词」和「本地/远程生图」接进阅读器，让小说里的文字自动变成插图卡片，再把卡片渲染成真正的图片。
 
-> 本项目由 **DSHA + DeepSeek v4.1 Flash** 编写。
+> 本项目使用 **DSHA + DeepSeek v4.1 Flash** 编写。
 >
 > 配套生图软件：[HexAnima](https://github.com/zhanghaiqing123/hexanima)（本地 8081 生图接口）。
 
