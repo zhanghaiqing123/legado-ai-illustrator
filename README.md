@@ -26,7 +26,7 @@
 
 - 多套 API 配置（OpenAI 兼容），默认 DeepSeek，自动关闭 thinking；
 - 多套预设：高级（JSON messages）/ 简单（SYSTEM + USER 文本），支持增删改；
-- 预设变量：`$1` 正文、`$2/$3…` 本书设定；
+- 预设变量：`$1` 正文、`$2/$3…` 本书设定、`$WC` 当前章节/块字数、`$amount` 配图数量（$WC÷每张图字数，最少 1）；
 - 本书设定支持多行值：`$2={第一行\n第二行}`；
 - 锚点只按中文匹配、全章唯一，避免英文/符号误匹配；
 - 自动模式：
@@ -68,7 +68,7 @@
 
 > ⚠️ 本 APK 使用自签名，**与官方阅读签名不同**。安装前请先备份，再卸载官方版；覆盖安装会失败。
 
-1. 下载 [`Legado-AI-Illustrator-v1.0.4.apk`](https://github.com/zhanghaiqing123/legado-ai-illustrator/releases/download/v1.0.4/Legado-AI-Illustrator-v1.0.4.apk)；
+1. 下载 [`Legado-AI-Illustrator-v1.0.5.apk`](https://github.com/zhanghaiqing123/legado-ai-illustrator/releases/download/v1.0.5/Legado-AI-Illustrator-v1.0.5.apk)；
 2. 卸载手机上的官方「阅读」；
 3. 安装 APK；
 4. 应用名仍显示「阅读」（底层是 Legado），只是安装包文件名改成了 `Legado-AI-Illustrator`。

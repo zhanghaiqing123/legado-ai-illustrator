@@ -424,7 +424,7 @@ public final class AiInsert {
         final JSONArray messages;
         final String body;
         try {
-            messages = buildMessages(preset, source, loadBindings(a, info.book));
+            messages = buildMessages(preset, source, loadBindings(a, info.book), cfg.charsPerImage);
             body = buildBody(pf, messages);
         } catch (Throwable t) {
             Busy.flash(a, "预设错误：" + shortMsg(t), 3000);
@@ -513,7 +513,7 @@ public final class AiInsert {
         final JSONArray messages;
         final String body;
         try {
-            messages = buildMessages(preset, source, loadBindings(a, info.book));
+            messages = buildMessages(preset, source, loadBindings(a, info.book), cfg.charsPerImage);
             body = buildBody(pf, messages);
         } catch (Throwable t) {
             showError(a, "组装请求失败", t);
@@ -749,6 +749,7 @@ public final class AiInsert {
         String activePreset = PRESET_ADV;
         final List<Profile> profiles = new ArrayList<Profile>();
         AutoCfg auto = new AutoCfg();
+        int charsPerImage = 600;
 
         Profile activeProfile() {
             for (int i = 0; i < profiles.size(); i++) {
@@ -875,6 +876,7 @@ public final class AiInsert {
             }
             c.activeProfile = o.optString("active_profile", c.profiles.get(0).name);
             c.activePreset = o.optString("active_preset", PRESET_ADV);
+            c.charsPerImage = clamp(o.optInt("chars_per_image", 600), 100, 5000);
             JSONObject au = o.optJSONObject("auto");
             if (au != null) {
                 c.auto.promptEnabled = au.optBoolean("prompt_enabled", false);
@@ -911,6 +913,7 @@ public final class AiInsert {
         }
         o.put("profiles", arr);
         o.put("active_preset", c.activePreset);
+        o.put("chars_per_image", c.charsPerImage);
         JSONObject au = new JSONObject();
         au.put("prompt_enabled", c.auto.promptEnabled);
         au.put("prefetch", c.auto.prefetch);
@@ -1442,13 +1445,14 @@ public final class AiInsert {
     private static void managePresets(final Activity a, final boolean readMode) {
         final Cfg c = loadConfig(a);
         final List<File> files = listPresets(a);
-        String[] items = new String[files.size() + 2];
+        String[] items = new String[files.size() + 3];
         for (int i = 0; i < files.size(); i++) {
             String n = files.get(i).getName();
             items[i] = (n.equals(c.activePreset) ? "● " : "○ ") + n;
         }
-        items[items.length - 2] = "＋ 新建高级预设";
-        items[items.length - 1] = "＋ 新建简单预设";
+        items[items.length - 3] = "＋ 新建高级预设";
+        items[items.length - 2] = "＋ 新建简单预设";
+        items[items.length - 1] = "配图数量设定：每 " + c.charsPerImage + " 字一张";
         AlertDialog d = new AlertDialog.Builder(a)
                 .setTitle("预设")
                 .setItems(items, new DialogInterface.OnClickListener() {
@@ -1461,6 +1465,10 @@ public final class AiInsert {
                             }
                             if (which == files.size() + 1) {
                                 newPreset(a, c, readMode, false);
+                                return;
+                            }
+                            if (which == files.size() + 2) {
+                                presetCharsDialog(a, c, readMode);
                                 return;
                             }
                             File f = files.get(which);
@@ -1490,6 +1498,35 @@ public final class AiInsert {
                 return false;
             }
         });
+    }
+
+    private static void presetCharsDialog(final Activity a, final Cfg c, final boolean readMode) {
+        final EditText et = new EditText(a);
+        et.setInputType(InputType.TYPE_CLASS_NUMBER);
+        et.setText(String.valueOf(c.charsPerImage));
+        et.setSelection(et.getText().length());
+        new AlertDialog.Builder(a)
+                .setTitle("配图数量设定")
+                .setMessage("$WC：本次发送的章节/块字数（自动）\n"
+                        + "$amount：配图数量 = $WC ÷ 每张图字数，向下取整，最少 1\n\n"
+                        + "每张图字数（100~5000，默认 600）：")
+                .setView(et)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        try {
+                            int v = Integer.parseInt(et.getText().toString().trim());
+                            c.charsPerImage = clamp(v, 100, 5000);
+                            saveConfig(a, c);
+                            toast(a, "已保存：每 " + c.charsPerImage + " 字一张图");
+                        } catch (Throwable t) {
+                            toast(a, "请输入数字");
+                        }
+                        managePresets(a, readMode);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private static void newPreset(Activity a, Cfg c, boolean readMode, boolean advanced) throws Exception {
@@ -1665,17 +1702,33 @@ public final class AiInsert {
 
     // ================= 消息组装 =================
 
-    private static JSONArray buildMessages(Preset p, String source, Map<String, String> binds) throws Exception {
+    private static String presetVars(String text, int wc, int divisor) {
+        if (text == null || text.length() == 0) {
+            return text;
+        }
+        if (text.indexOf("$WC") < 0 && text.indexOf("$amount") < 0) {
+            return text;
+        }
+        int d = Math.max(1, divisor);
+        int amount = Math.max(1, wc / d);
+        text = text.replace("$WC", String.valueOf(wc));
+        text = text.replace("$amount", String.valueOf(amount));
+        return text;
+    }
+
+    private static JSONArray buildMessages(Preset p, String source, Map<String, String> binds,
+                                           int charsPerImage) throws Exception {
+        int wc = source == null ? 0 : source.length();
         JSONArray out = new JSONArray();
         if ("simple".equals(p.type)) {
-            Expanded es = expand(p.system, source, binds);
+            Expanded es = expand(presetVars(p.system, wc, charsPerImage), source, binds);
             if (es.text.trim().length() > 0) {
                 JSONObject m = new JSONObject();
                 m.put("role", "system");
                 m.put("content", es.text);
                 out.put(m);
             }
-            Expanded eu = expand(p.user, source, binds);
+            Expanded eu = expand(presetVars(p.user, wc, charsPerImage), source, binds);
             String u = eu.text;
             if (!eu.used1) {
                 u = u + "\n\n" + source;
@@ -1700,7 +1753,7 @@ public final class AiInsert {
             if (!raw.has("content")) {
                 throw new Exception("高级预设第 " + (i + 1) + " 条缺少 content");
             }
-            Expanded e = expand(raw.optString("content", ""), source, binds);
+            Expanded e = expand(presetVars(raw.optString("content", ""), wc, charsPerImage), source, binds);
             used |= e.used1;
             JSONObject m = new JSONObject();
             m.put("role", role);
@@ -4260,7 +4313,7 @@ public final class AiInsert {
             Cfg cfg = loadConfig(a);
             Preset preset = loadActivePreset(a, cfg);
             Map<String, String> binds = loadBindings(a, info.book);
-            JSONArray msgs = buildMessages(preset, info.content, binds);
+            JSONArray msgs = buildMessages(preset, info.content, binds, cfg.charsPerImage);
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < msgs.length(); i++) {
                 JSONObject m = msgs.optJSONObject(i);
@@ -5434,7 +5487,7 @@ public final class AiInsert {
                         throw new Exception("没有 API 配置");
                     }
                     Preset preset = loadActivePreset(a, cfg);
-                    JSONArray msgs = buildMessages(preset, t.chunkText, loadBindings(a, t.book));
+                    JSONArray msgs = buildMessages(preset, t.chunkText, loadBindings(a, t.book), cfg.charsPerImage);
                     String body = buildBody(pf, msgs);
                     String resp = post(pf, body);
                     final String aiText = extractContent(resp);
@@ -5563,7 +5616,7 @@ public final class AiInsert {
                     }
                     Preset preset = loadActivePreset(a, cfg);
                     String source = stripBlocks(t.content);
-                    JSONArray msgs = buildMessages(preset, source, loadBindings(a, t.book));
+                    JSONArray msgs = buildMessages(preset, source, loadBindings(a, t.book), cfg.charsPerImage);
                     String body = buildBody(pf, msgs);
                     String ts = tsNow() + "_ch" + t.index;
                     saveRequestCopy(a, ts, body, t.content, source, msgs);
@@ -5868,7 +5921,7 @@ public final class AiInsert {
         il.add("失败提示：" + (au.failHint ? "开" : "关"));
         il.add("最大重试：" + au.retries + " 次");
         il.add("重试间隔：" + au.retryDelay + " 秒");
-        il.add("配词模式：" + ("words".equals(au.mode) ? "按字数" : "按章节"));
+        il.add("配词模式：" + ("words".equals(au.mode) ? "按块" : "按章节"));
         il.add("单章上限：" + au.chapterLimit + " 字");
         il.add("块大小：" + au.chunkSize + " 字");
         il.add("前方块数：" + au.aheadChunks);
@@ -5888,7 +5941,7 @@ public final class AiInsert {
                                     + "让 AI 自动给还没配图的地方生成提示词卡片，省得手点。\n\n"
                                     + "【配词模式】\n"
                                     + "· 按章节：一章发一次请求。适合普通长度章节，上下文完整。\n"
-                                    + "· 按字数：把正文切成小块，一块发一次请求。适合超长章节。\n\n"
+                                    + "· 按块：把正文切成小块，一块发一次请求。适合超长章节。\n\n"
                                     + "【单章上限】\n"
                                     + "选“按章节”时，如果一章超过这个字数（默认 20000），\n"
                                     + "这一章会自动改用块模式，避免一次发太多。\n\n"
@@ -5904,7 +5957,7 @@ public final class AiInsert {
                                     + "下一章还没缓存时，自动触发缓存，方便配词。\n\n"
                                     + "【建议】\n"
                                     + "普通书：按章节、预配 3 章、并发 1。\n"
-                                    + "超大章/长篇：按字数、块 2500、前方 1~2 块。");
+                                    + "超大章/长篇：按块、块 2500、前方 1~2 块。");
                             return;
                         }
                         try {
