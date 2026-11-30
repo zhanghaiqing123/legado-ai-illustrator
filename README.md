@@ -59,6 +59,7 @@
 - 图片显示两种模式：铺满正文宽度（FULL）/ 阅读器默认；
 - 插图/配词后重载防抖、阅读位置同步，减少跳页；
 - 清除本章提示词卡 / 生成图 / 全部；
+- 清除本书 AI 配图：可按“本页之前/之后”+“图/词”任意组合，二次确认；
 - 全书架图片清理：显示总数、超上限自动删最早的、手动保留最新 N 张，删图同步移除正文标签。
 
 ---
@@ -67,7 +68,7 @@
 
 > ⚠️ 本 APK 使用自签名，**与官方阅读签名不同**。安装前请先备份，再卸载官方版；覆盖安装会失败。
 
-1. 下载 [`Legado-AI-Illustrator-v1.0.3.apk`](https://github.com/zhanghaiqing123/legado-ai-illustrator/releases/download/v1.0.3/Legado-AI-Illustrator-v1.0.3.apk)；
+1. 下载 [`Legado-AI-Illustrator-v1.0.4.apk`](https://github.com/zhanghaiqing123/legado-ai-illustrator/releases/download/v1.0.4/Legado-AI-Illustrator-v1.0.4.apk)；
 2. 卸载手机上的官方「阅读」；
 3. 安装 APK；
 4. 应用名仍显示「阅读」（底层是 Legado），只是安装包文件名改成了 `Legado-AI-Illustrator`。
