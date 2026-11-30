@@ -187,6 +187,8 @@ public final class AiInsert {
             acts.add(Integer.valueOf(8));
             labels.add("清除本章 AI 插图");
             acts.add(Integer.valueOf(9));
+            labels.add("清除本书 AI 配图");
+            acts.add(Integer.valueOf(14));
         }
         new AlertDialog.Builder(a)
                 .setTitle(readMode ? "配图设置与调试" : "AI 配图设置")
@@ -242,6 +244,9 @@ public final class AiInsert {
                                     break;
                                 case 13:
                                     manageCleanup(a, readMode);
+                                    break;
+                                case 14:
+                                    clearBookMenu(a, readMode);
                                     break;
                                 default:
                                     break;
@@ -963,11 +968,249 @@ public final class AiInsert {
                 .show();
     }
 
-    private static void newProfileFlow(Activity a, Cfg c, boolean readMode) {
-        String name = "配置" + (c.profiles.size() + 1);
-        Profile p = newProfile(name);
-        p.name = name;
-        editProfileFlow(a, c, p, readMode, true);
+    private static void newProfileFlow(final Activity a, final Cfg c, final boolean readMode) {
+        final String[] types = new String[]{ic("简单版本（填空）"), ic("纯 JSON 版本")};
+        new AlertDialog.Builder(a)
+                .setTitle("新建 API 配置")
+                .setItems(types, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if (which == 0) {
+                            simpleProfileFlow(a, c, readMode);
+                        } else {
+                            String name = "配置" + (c.profiles.size() + 1);
+                            Profile p = newProfile(name);
+                            p.name = name;
+                            editProfileFlow(a, c, p, readMode, true);
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private static void simpleProfileFlow(final Activity a, final Cfg c, final boolean readMode) {
+        final float dp = a.getResources().getDisplayMetrics().density;
+        LinearLayout ll = new LinearLayout(a);
+        ll.setOrientation(LinearLayout.VERTICAL);
+        ll.setPadding((int) (16 * dp), (int) (8 * dp), (int) (16 * dp), (int) (8 * dp));
+
+        final EditText etName = new EditText(a);
+        etName.setSingleLine(true);
+        etName.setText("配置" + (c.profiles.size() + 1));
+        ll.addView(label(a, "名称"));
+        ll.addView(etName);
+
+        final EditText etBase = new EditText(a);
+        etBase.setSingleLine(true);
+        etBase.setText(DEF_BASE);
+        ll.addView(label(a, "接口地址（Base URL，通常以 /v1 结尾）"));
+        ll.addView(etBase);
+
+        final EditText etKey = new EditText(a);
+        etKey.setSingleLine(true);
+        etKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        ll.addView(label(a, "API Key"));
+        ll.addView(etKey);
+
+        final EditText etModel = new EditText(a);
+        etModel.setSingleLine(true);
+        etModel.setText(DEF_MODEL);
+        android.widget.Button btnPull = new android.widget.Button(a);
+        btnPull.setText("拉取模型");
+        btnPull.setAllCaps(false);
+        LinearLayout row = new LinearLayout(a);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.addView(etModel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(btnPull);
+        ll.addView(label(a, "模型"));
+        ll.addView(row);
+        btnPull.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                fetchModels(a, etBase.getText().toString(), etKey.getText().toString(), etModel);
+            }
+        });
+
+        final EditText etTemp = new EditText(a);
+        etTemp.setSingleLine(true);
+        etTemp.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        etTemp.setText("0.7");
+        ll.addView(label(a, "温度（0~2）"));
+        ll.addView(etTemp);
+
+        final EditText etMax = new EditText(a);
+        etMax.setSingleLine(true);
+        etMax.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etMax.setText("4000");
+        ll.addView(label(a, "最大 tokens"));
+        ll.addView(etMax);
+
+        final EditText etTimeout = new EditText(a);
+        etTimeout.setSingleLine(true);
+        etTimeout.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etTimeout.setText("180");
+        ll.addView(label(a, "超时（秒）"));
+        ll.addView(etTimeout);
+
+        final EditText etExtra = new EditText(a);
+        etExtra.setSingleLine(false);
+        etExtra.setMinLines(4);
+        etExtra.setGravity(Gravity.TOP | Gravity.START);
+        etExtra.setTypeface(Typeface.MONOSPACE);
+        etExtra.setTextSize(12);
+        etExtra.setText("{\n  \"reasoning_effort\": \"low\"\n}");
+        ll.addView(label(a, "附加 JSON（可空，用于思考强度/思维链等）"));
+        ll.addView(etExtra);
+
+        ScrollView sv = new ScrollView(a);
+        sv.addView(ll);
+        new AlertDialog.Builder(a)
+                .setTitle("新建 API 配置（简单版本）")
+                .setView(sv)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        try {
+                            String name = etName.getText().toString().trim();
+                            String base = etBase.getText().toString().trim();
+                            String model = etModel.getText().toString().trim();
+                            if (name.length() == 0) {
+                                toast(a, "名称不能为空");
+                                return;
+                            }
+                            if (base.length() == 0) {
+                                toast(a, "接口地址不能为空");
+                                return;
+                            }
+                            if (model.length() == 0) {
+                                toast(a, "模型不能为空");
+                                return;
+                            }
+                            Profile np = new Profile();
+                            np.name = name;
+                            np.baseUrl = base;
+                            np.apiKey = etKey.getText().toString().trim();
+                            np.model = model;
+                            try {
+                                np.temperature = Double.parseDouble(etTemp.getText().toString().trim());
+                            } catch (Throwable t) {
+                                np.temperature = 0.7;
+                            }
+                            try {
+                                np.maxTokens = Integer.parseInt(etMax.getText().toString().trim());
+                            } catch (Throwable t) {
+                                np.maxTokens = 4000;
+                            }
+                            try {
+                                np.timeoutSec = Math.max(30, Integer.parseInt(etTimeout.getText().toString().trim()));
+                            } catch (Throwable t) {
+                                np.timeoutSec = 180;
+                            }
+                            String ex = etExtra.getText().toString().trim();
+                            if (ex.length() > 0) {
+                                np.extraBody = new JSONObject(ex);
+                            }
+                            c.profiles.add(np);
+                            c.activeProfile = np.name;
+                            saveConfig(a, c);
+                            toast(a, "已保存：" + np.name);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        reopen(a, readMode);
+                    }
+                })
+                .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        reopen(a, readMode);
+                    }
+                })
+                .show();
+    }
+
+    private static TextView label(Activity a, String text) {
+        TextView tv = new TextView(a);
+        tv.setText(text);
+        tv.setTextSize(12);
+        tv.setPadding(0, (int) (8 * a.getResources().getDisplayMetrics().density), 0, 0);
+        return tv;
+    }
+
+    private static void fetchModels(final Activity a, final String baseUrl, final String apiKey,
+                                    final EditText target) {
+        final ProgressDialog pd = ProgressDialog.show(a, "", "拉取模型中…", true, false);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String u = baseUrl.trim();
+                    while (u.endsWith("/")) {
+                        u = u.substring(0, u.length() - 1);
+                    }
+                    if (!u.endsWith("/models")) {
+                        u = u + "/models";
+                    }
+                    HttpURLConnection conn = (HttpURLConnection) new URL(u).openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setRequestMethod("GET");
+                    if (apiKey.trim().length() > 0) {
+                        conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+                    }
+                    conn.setRequestProperty("Accept", "application/json");
+                    int code = conn.getResponseCode();
+                    InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                    String resp = readAll(is);
+                    if (code < 200 || code >= 300) {
+                        throw new Exception("HTTP " + code + "\n" + briefLong(resp, 500));
+                    }
+                    JSONObject o = new JSONObject(resp);
+                    JSONArray arr = o.optJSONArray("data");
+                    final java.util.ArrayList<String> ids = new java.util.ArrayList<String>();
+                    if (arr != null) {
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject m = arr.optJSONObject(i);
+                            if (m != null) {
+                                String id = m.optString("id", "");
+                                if (id.length() > 0) {
+                                    ids.add(id);
+                                }
+                            }
+                        }
+                    }
+                    a.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            pd.dismiss();
+                            if (ids.isEmpty()) {
+                                toast(a, "没有拉到模型，检查地址/Key");
+                                return;
+                            }
+                            String[] items = ids.toArray(new String[0]);
+                            new AlertDialog.Builder(a)
+                                    .setTitle("选择模型")
+                                    .setItems(items, new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface d, int which) {
+                                            target.setText(ids.get(which));
+                                        }
+                                    })
+                                    .show();
+                        }
+                    });
+                } catch (final Throwable t) {
+                    a.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            pd.dismiss();
+                            showError(a, "拉取模型失败", t);
+                        }
+                    });
+                }
+            }
+        }, "ai-models").start();
     }
 
     private static void editProfileFlow(Activity a, Cfg c, Profile p, boolean readMode) {
@@ -1780,6 +2023,20 @@ public final class AiInsert {
                 sec = o.optJSONObject("hex");
             }
             fillProvider(c, sec);
+            if ("localdream".equals(key) && sec == null) {
+                c.steps = 20;
+                c.cfg = 7.5;
+                c.scheduler = "dpm";
+                c.sampler = "dpm";
+                c.aspect = "";
+            } else if ("localdream".equals(key)
+                    && ("sgm_uniform".equals(c.scheduler) || c.scheduler.length() == 0)) {
+                c.scheduler = "dpm";
+                if (c.steps < 10 && c.cfg <= 1.5) {
+                    c.steps = 20;
+                    c.cfg = 7.5;
+                }
+            }
             JSONObject au = o.optJSONObject("auto");
             if (au != null) {
                 c.autoEnabled = au.optBoolean("enabled", false);
@@ -1797,19 +2054,6 @@ public final class AiInsert {
                 c.displayMode = dp.optInt("mode", 1);
             } else if (sec != null) {
                 c.displayMode = sec.optInt("display_mode", 1);
-            }
-            if (c.timeoutSec == 1800) {
-                c.timeoutSec = 80;
-            }
-            if (c.width == 768 && c.height == 512) {
-                c.width = 1024;
-                c.height = 640;
-            }
-            if (c.steps == 8) {
-                c.steps = 6;
-            }
-            if (c.cfg == 1.5) {
-                c.cfg = 1.0;
             }
         } catch (Throwable t) {
             log(a, "loadImageCfg: " + t);
@@ -1900,7 +2144,36 @@ public final class AiInsert {
         if (code < 200 || code >= 300) {
             throw new Exception("HTTP " + code + "\n" + briefLong(resp, 800));
         }
-        JSONObject o = new JSONObject(resp);
+        JSONObject o;
+        if (resp.indexOf("data:") >= 0) {
+            JSONObject complete = null;
+            String[] lines = resp.split("\n");
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i].trim();
+                if (!line.startsWith("data:")) {
+                    continue;
+                }
+                String js = line.substring(5).trim();
+                if (js.length() == 0) {
+                    continue;
+                }
+                JSONObject ev = new JSONObject(js);
+                String type = ev.optString("type", "");
+                if ("error".equals(type)) {
+                    throw new Exception(ev.optString("message", "生图失败"));
+                }
+                if ("complete".equals(type)) {
+                    complete = ev;
+                    break;
+                }
+            }
+            if (complete == null) {
+                throw new Exception("SSE 响应里没有 complete 事件");
+            }
+            o = complete;
+        } else {
+            o = new JSONObject(resp);
+        }
         String imagePath = conf.optString("image_path", "image");
         Object imageVal = jsonPath(o, imagePath);
         String b64 = imageVal == null ? "" : String.valueOf(imageVal);
@@ -2033,9 +2306,6 @@ public final class AiInsert {
         }
         JSONObject body = new JSONObject();
         body.put("prompt", prompt);
-        // 尺寸始终发送：阅读按图片像素宽度排版，太小会显示成"小图"
-        body.put("width", c.width);
-        body.put("height", c.height);
         try {
             File dd = new File(base(a), "ai_debug");
             if (!dd.exists()) {
@@ -2046,16 +2316,24 @@ public final class AiInsert {
         }
         boolean normal = "normal".equals(c.mode) || "localdream".equals(providerKey(c.provider));
         if (normal) {
+            body.put("width", c.width);
+            body.put("height", c.height);
             if (c.negative != null && c.negative.length() > 0) {
                 body.put("negative_prompt", c.negative);
             }
             body.put("steps", c.steps);
             body.put("cfg", c.cfg);
-            if (c.sampler != null && c.sampler.length() > 0) {
-                body.put("sampler", c.sampler);
-            }
-            if (c.scheduler != null && c.scheduler.length() > 0) {
-                body.put("scheduler", c.scheduler);
+            if ("localdream".equals(providerKey(c.provider))) {
+                if (c.scheduler != null && c.scheduler.length() > 0) {
+                    body.put("scheduler", c.scheduler);
+                }
+            } else {
+                if (c.sampler != null && c.sampler.length() > 0) {
+                    body.put("sampler", c.sampler);
+                }
+                if (c.scheduler != null && c.scheduler.length() > 0) {
+                    body.put("scheduler", c.scheduler);
+                }
             }
             if ("localdream".equals(providerKey(c.provider))
                     && c.aspect != null && c.aspect.length() > 0) {
@@ -3258,14 +3536,16 @@ public final class AiInsert {
         if ("hex".equals(key)) {
             labels.add("模式：" + ("normal".equals(c.mode) ? "正常" : "极简"));
             acts.add(Integer.valueOf(1));
-            labels.add("尺寸：" + c.width + "×" + c.height);
-            acts.add(Integer.valueOf(2));
-            labels.add("负向词：" + brief(c.negative));
-            acts.add(Integer.valueOf(3));
-            labels.add("步数：" + c.steps);
-            acts.add(Integer.valueOf(4));
-            labels.add("CFG：" + c.cfg);
-            acts.add(Integer.valueOf(5));
+            if ("normal".equals(c.mode)) {
+                labels.add("尺寸：" + c.width + "×" + c.height);
+                acts.add(Integer.valueOf(2));
+                labels.add("负向词：" + brief(c.negative));
+                acts.add(Integer.valueOf(3));
+                labels.add("步数：" + c.steps);
+                acts.add(Integer.valueOf(4));
+                labels.add("CFG：" + c.cfg);
+                acts.add(Integer.valueOf(5));
+            }
             labels.add("超时：" + c.timeoutSec + " 秒");
             acts.add(Integer.valueOf(6));
         } else if ("localdream".equals(key)) {
@@ -3274,7 +3554,7 @@ public final class AiInsert {
             acts.add(Integer.valueOf(2));
             labels.add("宽高比（可选）：" + (c.aspect.length() == 0 ? "不指定" : c.aspect));
             acts.add(Integer.valueOf(10));
-            labels.add("采样器：" + c.sampler);
+            labels.add("调度器：" + c.scheduler);
             acts.add(Integer.valueOf(11));
             labels.add("负向词：" + brief(c.negative));
             acts.add(Integer.valueOf(3));
@@ -3342,6 +3622,7 @@ public final class AiInsert {
                                             c.steps = v;
                                             try {
                                                 saveImageCfg(a, c);
+                                                toast(a, "已保存：步数 " + v);
                                             } catch (Throwable t) {
                                                 showError(a, "保存失败", t);
                                             }
@@ -3370,17 +3651,7 @@ public final class AiInsert {
                                     chooseAspect(a, c, readMode);
                                     break;
                                 case 11:
-                                    editDialog(a, "采样器", c.sampler, readMode, new TextCallback() {
-                                        @Override
-                                        public void onText(String v) {
-                                            c.sampler = v.trim();
-                                            try {
-                                                saveImageCfg(a, c);
-                                            } catch (Throwable t) {
-                                                showError(a, "保存失败", t);
-                                            }
-                                        }
-                                    });
+                                    chooseSchedulerLd(a, c, readMode);
                                     break;
                                 case 12:
                                     editRemoteConfig(a, c, readMode);
@@ -3462,6 +3733,31 @@ public final class AiInsert {
                             JSONObject o = f.exists() ? new JSONObject(readText(f)) : new JSONObject();
                             o.put("provider", p);
                             writeText(f, o.toString(2));
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        manageImage(a, readMode);
+                    }
+                })
+                .show();
+    }
+
+    private static void chooseSchedulerLd(final Activity a, final ImageCfg c, final boolean readMode) {
+        final String[] names = new String[]{
+                "dpm（DPM++ 2M）", "dpm_karras", "dpm_sde", "dpm_sde_karras",
+                "euler", "euler_a", "euler_karras", "euler_a_karras", "lcm"};
+        final String[] values = new String[]{
+                "dpm", "dpm_karras", "dpm_sde", "dpm_sde_karras",
+                "euler", "euler_a", "euler_karras", "euler_a_karras", "lcm"};
+        new AlertDialog.Builder(a)
+                .setTitle("调度器（LocalDream）")
+                .setItems(names, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        c.scheduler = values[which];
+                        c.sampler = values[which];
+                        try {
+                            saveImageCfg(a, c);
                         } catch (Throwable t) {
                             showError(a, "保存失败", t);
                         }
@@ -6035,6 +6331,207 @@ public final class AiInsert {
         } catch (Throwable t) {
             showError(a, "读取失败", t);
         }
+    }
+
+    private static void clearBookMenu(final Activity a, final boolean readMode) {
+        final boolean[] checked = new boolean[]{false, false, true, true};
+        final String[] items = new String[]{
+                ic("清除本页之后的所有配图"),
+                ic("清除本页之前的所有配图"),
+                ic("清除图（生成图）"),
+                ic("清除词（提示词卡）")
+        };
+        new AlertDialog.Builder(a)
+                .setTitle("清除本书 AI 配图")
+                .setMultiChoiceItems(items, checked, new DialogInterface.OnMultiChoiceClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which, boolean isChecked) {
+                        checked[which] = isChecked;
+                    }
+                })
+                .setPositiveButton("下一步", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if (!checked[0] && !checked[1]) {
+                            toast(a, "请至少选择一个清除范围");
+                            clearBookMenu(a, readMode);
+                            return;
+                        }
+                        if (!checked[2] && !checked[3]) {
+                            toast(a, "请至少选择“图”或“词”");
+                            clearBookMenu(a, readMode);
+                            return;
+                        }
+                        StringBuilder sb = new StringBuilder("将清除：\n");
+                        sb.append("· 范围：");
+                        if (checked[0]) {
+                            sb.append("本页之后 ");
+                        }
+                        if (checked[1]) {
+                            sb.append("本页之前 ");
+                        }
+                        sb.append("\n· 内容：");
+                        if (checked[2]) {
+                            sb.append("生成图 ");
+                        }
+                        if (checked[3]) {
+                            sb.append("提示词卡 ");
+                        }
+                        sb.append("\n\n此操作不可撤销，确定继续？");
+                        new AlertDialog.Builder(a)
+                                .setTitle("二次确认")
+                                .setMessage(sb.toString())
+                                .setPositiveButton("确定清除", new DialogInterface.OnClickListener() {
+                                    @Override
+                                    public void onClick(DialogInterface d2, int w2) {
+                                        doClearBook(a, checked);
+                                        reopen(a, readMode);
+                                    }
+                                })
+                                .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                                    @Override
+                                    public void onClick(DialogInterface d2, int w2) {
+                                        clearBookMenu(a, readMode);
+                                    }
+                                })
+                                .show();
+                    }
+                })
+                .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        reopen(a, readMode);
+                    }
+                })
+                .show();
+    }
+
+    private static final Pattern P_IMG_TAG = Pattern.compile("<img[^>]*src=['\"]ai://img/[^'\"]*['\"][^>]*>");
+    private static final Pattern P_PROMPT_TAG = Pattern.compile("<img[^>]*src=['\"]ai://prompt/[^'\"]*['\"][^>]*>");
+
+    private static String clearSelected(String s, boolean img, boolean word) {
+        if (img) {
+            s = P_IMG_TAG.matcher(s).replaceAll("");
+        }
+        if (word) {
+            s = P_PROMPT_TAG.matcher(s).replaceAll("");
+            s = P_BLOCK.matcher(s).replaceAll("");
+        }
+        return s;
+    }
+
+    private static void doClearBook(final Activity a, final boolean[] opt) {
+        final boolean after = opt[0];
+        final boolean before = opt[1];
+        final boolean img = opt[2];
+        final boolean word = opt[3];
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                int removedTags = 0;
+                int changedChapters = 0;
+                try {
+                    Info info = loadInfo();
+                    if (info == null) {
+                        return;
+                    }
+                    Object book = info.book;
+                    String bookUrl = bookUrlOf(book);
+                    int cur = currentIndex();
+                    int last = Math.min(lastChapterOf(book), 3000);
+                    int oldJ = getJ0();
+                    int newJ = oldJ;
+                    java.util.HashSet<String> removedSrcs = new java.util.HashSet<String>();
+                    for (int idx = 0; idx <= last; idx++) {
+                        boolean inRange;
+                        if (idx < cur) {
+                            inRange = before;
+                        } else if (idx > cur) {
+                            inRange = after;
+                        } else {
+                            inRange = after || before;
+                        }
+                        if (!inRange) {
+                            continue;
+                        }
+                        Object ch;
+                        String content;
+                        try {
+                            ch = findChapter(bookUrl, idx);
+                            if (ch == null) {
+                                continue;
+                            }
+                            content = readContentObj(book, ch);
+                        } catch (Throwable t) {
+                            continue;
+                        }
+                        if (content == null || (!content.contains("ai://") && !content.contains("<local_img>"))) {
+                            continue;
+                        }
+                        String nc;
+                        if (idx == cur) {
+                            int j = oldJ;
+                            if (j < 0) {
+                                j = 0;
+                            }
+                            if (j > content.length()) {
+                                j = content.length();
+                            }
+                            String pre = content.substring(0, j);
+                            String post = content.substring(j);
+                            String newPre = before ? clearSelected(pre, img, word) : pre;
+                            String newPost = after ? clearSelected(post, img, word) : post;
+                            nc = newPre + newPost;
+                            if (before) {
+                                newJ = oldJ + (newPre.length() - pre.length());
+                            }
+                        } else {
+                            nc = clearSelected(content, img, word);
+                        }
+                        if (nc.equals(content)) {
+                            continue;
+                        }
+                        java.util.HashSet<String> srcs = new java.util.HashSet<String>();
+                        Matcher mi = P_IMG_TAG.matcher(content);
+                        while (mi.find()) {
+                            srcs.add(mi.group());
+                        }
+                        Matcher mp = P_PROMPT_TAG.matcher(content);
+                        while (mp.find()) {
+                            srcs.add(mp.group());
+                        }
+                        removedTags += (content.length() - nc.length());
+                        changedChapters++;
+                        writeContentObj(book, ch, nc);
+                        if (idx == cur) {
+                            scheduleReload(a, cur);
+                        } else if (idx == cur + 1) {
+                            clearChapterField("o0");
+                        } else if (idx == cur - 1) {
+                            clearChapterField("m0");
+                        }
+                    }
+                    if (oldJ >= 0) {
+                        setJ0(Math.max(0, newJ));
+                    }
+                    if (changedChapters > 0) {
+                        if (getJ0() > 0) {
+                            syncBookPos(info.book, cur, getJ0());
+                        }
+                        scheduleReload(a, cur);
+                    }
+                } catch (Throwable t) {
+                    log(a, "clearBook: " + t);
+                }
+                final int n = changedChapters;
+                a.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        toast(a, n > 0 ? ("已清除 " + n + " 章的配图") : "没有可清除的配图");
+                    }
+                });
+            }
+        }, "ai-clear-book").start();
     }
 
     private static void clearInsertsMenu(final Activity a, final boolean readMode) {
