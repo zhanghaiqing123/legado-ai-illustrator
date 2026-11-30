@@ -4303,6 +4303,83 @@ public final class AiInsert {
                 .setPositiveButton("知道了", null).show();
     }
 
+    private static String[] previewSource(Activity a, Cfg cfg, Info info) throws Exception {
+        String bookUrl = bookUrlOf(info.book);
+        boolean word = "words".equals(cfg.auto.mode)
+                || (info.content.length() > cfg.auto.chapterLimit);
+        if (word) {
+            int need = (cfg.auto.aheadChunks + 2) * cfg.auto.chunkSize;
+            java.util.ArrayList<Chunk> chunks = buildChunks(info.book, bookUrl,
+                    info.index, need, cfg.auto.chunkSize);
+            if (!chunks.isEmpty()) {
+                int pos = getJ0();
+                if (pos < 0) {
+                    pos = 0;
+                }
+                int sp;
+                try {
+                    sp = stripBlocks(info.content.substring(0,
+                            Math.min(pos, info.content.length()))).length();
+                } catch (Throwable t) {
+                    sp = 0;
+                }
+                int cursor = 0;
+                int acc = 0;
+                for (int i = 0; i < chunks.size(); i++) {
+                    int len = chunks.get(i).text.length();
+                    if (sp < acc + len) {
+                        cursor = i;
+                        break;
+                    }
+                    acc += len;
+                    cursor = i;
+                }
+                JSONObject state = loadState(a, bookUrl);
+                int pick = cursor;
+                for (int i = cursor; i < chunks.size(); i++) {
+                    String st = chunkStatus(state, chunks.get(i).key);
+                    if (!"done".equals(st) && !"empty".equals(st) && !"failed".equals(st)) {
+                        pick = i;
+                        break;
+                    }
+                }
+                Chunk ck = chunks.get(pick);
+                int startCh = info.index;
+                for (int i = 0; i < ck.segs.size(); i++) {
+                    if (ck.segs.get(i).end > ck.segs.get(i).start) {
+                        startCh = ck.segs.get(i).chapter;
+                        break;
+                    }
+                }
+                return new String[]{ck.text, "第" + (startCh + 1) + "章第" + (pick + 1) + "块（块模式）"};
+            }
+        }
+        JSONObject state = loadState(a, bookUrl);
+        String st = status(state, info.index);
+        String content = info.content;
+        int idx = info.index;
+        if (("done".equals(st) || "empty".equals(st))
+                && (content.contains("ai://prompt/") || content.contains("ai://img/")
+                || content.contains("<local_img>"))) {
+            for (int i = info.index + 1; i <= info.index + Math.max(1, cfg.auto.prefetch); i++) {
+                try {
+                    Object ch = findChapter(bookUrl, i);
+                    if (ch == null) {
+                        break;
+                    }
+                    String c2 = readContentObj(info.book, ch);
+                    if (c2 != null && c2.length() > 0) {
+                        content = c2;
+                        idx = i;
+                        break;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return new String[]{content, "第" + (idx + 1) + "章（章节模式）"};
+    }
+
     private static void previewMessages(final Activity a) {
         try {
             Info info = loadInfo();
@@ -4313,7 +4390,8 @@ public final class AiInsert {
             Cfg cfg = loadConfig(a);
             Preset preset = loadActivePreset(a, cfg);
             Map<String, String> binds = loadBindings(a, info.book);
-            JSONArray msgs = buildMessages(preset, info.content, binds, cfg.charsPerImage);
+            String[] ps = previewSource(a, cfg, info);
+            JSONArray msgs = buildMessages(preset, ps[0], binds, cfg.charsPerImage);
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < msgs.length(); i++) {
                 JSONObject m = msgs.optJSONObject(i);
@@ -4344,7 +4422,8 @@ public final class AiInsert {
             tv.setTextIsSelectable(true);
             tv.setPadding(24, 12, 24, 12);
             String header = warn.length() == 0 ? "OK" : ("注意：" + warn);
-            tv.setText(header + "\n\n" + sb);
+            tv.setText("预览对象：" + ps[1] + "，实际字数 " + ps[0].length()
+                    + "\n" + header + "\n\n" + sb);
             ScrollView sv = new ScrollView(a);
             sv.addView(tv);
             new AlertDialog.Builder(a)
@@ -4953,17 +5032,108 @@ public final class AiInsert {
             return -3;
         }
         int p = sb.indexOf(na);
-        if (p < 0) {
+        if (p >= 0) {
+            if (sb.indexOf(na, p + 1) >= 0) {
+                return -2;
+            }
+            int k = p + na.length();
+            if (k > sb.length()) {
+                return -1;
+            }
+            return map[k];
+        }
+        // 宽松匹配：LLM 复制锚点时少量缺字/错字也接受（>=90%）
+        int bestEnd = looseAnchorEnd(sb, map, na);
+        return bestEnd;
+    }
+
+    private static int looseAnchorEnd(StringBuilder sb, int[] map, String na) {
+        int len = na.length();
+        if (len < 8) {
             return -1;
         }
-        if (sb.indexOf(na, p + 1) >= 0) {
-            return -2;
+        int maxDelta = Math.max(2, len / 10);
+        int seedLen = Math.min(6, Math.max(3, len / 5));
+        int[] offsets = new int[]{0, len / 4, len / 2, len * 3 / 4, Math.max(0, len - seedLen)};
+        double best = 0;
+        int bestStart = -1;
+        int bestLen = 0;
+        java.util.HashSet<Integer> seen = new java.util.HashSet<Integer>();
+        for (int oi = 0; oi < offsets.length; oi++) {
+            int off = offsets[oi];
+            if (off < 0 || off + seedLen > len) {
+                continue;
+            }
+            String seed = na.substring(off, off + seedLen);
+            int from = 0;
+            int hits = 0;
+            while (hits < 80) {
+                int q = sb.indexOf(seed, from);
+                if (q < 0) {
+                    break;
+                }
+                hits++;
+                from = q + 1;
+                int ws = q - off;
+                for (int d = -maxDelta; d <= maxDelta; d++) {
+                    int wlen = len + d;
+                    if (wlen < 4) {
+                        continue;
+                    }
+                    int st = ws;
+                    if (st < 0 || st + wlen > sb.length()) {
+                        continue;
+                    }
+                    int key = st * 131 + wlen;
+                    if (!seen.add(Integer.valueOf(key))) {
+                        continue;
+                    }
+                    String win = sb.substring(st, st + wlen);
+                    int dist = levenshtein(na, win);
+                    double ratio = 1.0 - (double) dist / Math.max(na.length(), win.length());
+                    if (ratio > best) {
+                        best = ratio;
+                        bestStart = st;
+                        bestLen = wlen;
+                    }
+                }
+            }
         }
-        int k = p + na.length();
-        if (k > sb.length()) {
+        if (best < 0.90 || bestStart < 0) {
             return -1;
         }
+        int k = Math.min(map.length - 1, bestStart + bestLen);
         return map[k];
+    }
+
+    private static int levenshtein(String a, String b) {
+        int n = a.length();
+        int m = b.length();
+        if (n == 0) {
+            return m;
+        }
+        if (m == 0) {
+            return n;
+        }
+        int[] prev = new int[m + 1];
+        int[] cur = new int[m + 1];
+        for (int j = 0; j <= m; j++) {
+            prev[j] = j;
+        }
+        for (int i = 1; i <= n; i++) {
+            cur[0] = i;
+            char ca = a.charAt(i - 1);
+            for (int j = 1; j <= m; j++) {
+                int cost = ca == b.charAt(j - 1) ? 0 : 1;
+                int v = Math.min(prev[j] + 1, cur[j - 1] + 1);
+                v = Math.min(v, prev[j - 1] + cost);
+                cur[j] = v;
+            }
+            int[] t = prev;
+            prev = cur;
+            cur = t;
+        }
+        return prev[m];
     }
 
     private static boolean isCjk(char c) {
@@ -5091,6 +5261,7 @@ public final class AiInsert {
         boolean chunk;
         String chunkKey;
         String chunkText;
+        int chunkNo;
         java.util.ArrayList<Seg> segs;
     }
 
@@ -5151,6 +5322,7 @@ public final class AiInsert {
 
     private static void startAutoPoll(Activity a) {
         autoAct = a;
+        FooterStatus.reset();
         // 活动重建后清理可能卡死的队列键
         autoQueued.clear();
         autoPending.clear();
@@ -5169,6 +5341,7 @@ public final class AiInsert {
         autoImageTick(a);
         Cfg cfg = loadConfig(a);
         if (!cfg.auto.promptEnabled) {
+            FooterStatus.set(a, "自动配词未开启");
             return;
         }
         if (!force && !a.hasWindowFocus()) {
@@ -5236,6 +5409,7 @@ public final class AiInsert {
             saveState(a, bookUrl, state);
         }
         autoDispatch(a, cfg);
+        refreshIdleStatus(a, cfg, info);
     }
 
     private static int lastChapterOf(Object book) {
@@ -5383,6 +5557,7 @@ public final class AiInsert {
             t.key = key;
             t.chunkKey = ck.key;
             t.chunkText = ck.text;
+            t.chunkNo = i + 1;
             t.segs = ck.segs;
             t.book = book;
             t.bookUrl = bookUrl;
@@ -5489,8 +5664,11 @@ public final class AiInsert {
                     Preset preset = loadActivePreset(a, cfg);
                     JSONArray msgs = buildMessages(preset, t.chunkText, loadBindings(a, t.book), cfg.charsPerImage);
                     String body = buildBody(pf, msgs);
+                    String ts = tsNow() + "_ch" + t.index + "_b" + t.chunkNo;
+                    saveRequestCopy(a, ts, body, t.chunkText, t.chunkText, msgs);
                     String resp = post(pf, body);
                     final String aiText = extractContent(resp);
+                    writeText(new File(debugDir(a), "last_ai_text.txt"), aiText);
                     final int inserted = applyChunk(a, t, aiText, style);
                     a.runOnUiThread(new Runnable() {
                         @Override
@@ -5499,6 +5677,7 @@ public final class AiInsert {
                                 JSONObject st = loadState(a, t.bookUrl);
                                 setChunkStatus(st, t.chunkKey, inserted > 0 ? "done" : "empty");
                                 saveState(a, t.bookUrl, st);
+                                FooterStatus.set(a, taskLabel(t) + (inserted > 0 ? "配词完毕" : "未配到"));
                                 finishAutoTask(a, cfg, t);
                             } catch (Throwable e) {
                                 finishAutoTask(a, cfg, t);
@@ -5601,6 +5780,7 @@ public final class AiInsert {
     }
 
     private static void startAutoTask(final Activity a, final Cfg cfg, final Task t) {
+        FooterStatus.set(a, taskLabel(t) + "配词中…");
         final CardStyle style = CardStyle.from(a);
         new Thread(new Runnable() {
             @Override
@@ -5659,6 +5839,7 @@ public final class AiInsert {
                                     }
                                 }
                                 saveState(a, t.bookUrl, st);
+                                FooterStatus.set(a, taskLabel(t) + "配词完毕");
                                 finishAutoTask(a, cfg, t);
                             } catch (Throwable e) {
                                 markFailed(a, cfg, t, e);
@@ -5692,6 +5873,7 @@ public final class AiInsert {
             saveState(a, t.bookUrl, st);
         } catch (Throwable ignored) {
         }
+        FooterStatus.set(a, taskLabel(t) + (retried ? "配词失败，等待重试" : "配词失败"));
         log(a, "autoTask #" + t.index + (retried ? " (retry " + att + ")" : "") + ": " + e);
         if (cfg.auto.failHint) {
             Busy.flash(a, retried
@@ -6133,6 +6315,111 @@ public final class AiInsert {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    private static final class FooterStatus {
+        private static TextView tv;
+        private static String base;
+
+        static void reset() {
+            tv = null;
+            base = null;
+        }
+
+        static void set(Activity a, String s) {
+            try {
+                if (a == null || a.isFinishing()) {
+                    return;
+                }
+                if (tv == null || tv.getContext() != a) {
+                    int id = resId(a, "tv_footer_left", "id");
+                    View v = id == 0 ? null : a.findViewById(id);
+                    if (!(v instanceof TextView)) {
+                        return;
+                    }
+                    tv = (TextView) v;
+                    base = tv.getText().toString();
+                }
+                if (s == null || s.length() == 0) {
+                    tv.setText(base);
+                } else if (base == null || base.length() == 0) {
+                    tv.setText(s);
+                } else {
+                    tv.setText(base + " · " + s);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static String taskLabel(Task t) {
+        if (t == null) {
+            return "";
+        }
+        if (t.chunk) {
+            return "第" + (t.index + 1) + "章第" + Math.max(1, t.chunkNo) + "块";
+        }
+        return "第" + (t.index + 1) + "章";
+    }
+
+    private static void refreshIdleStatus(Activity a, Cfg cfg, Info info) {
+        try {
+            if (!cfg.auto.promptEnabled) {
+                FooterStatus.set(a, "自动配词未开启");
+                return;
+            }
+            if (autoRunning > 0 || !autoPending.isEmpty()) {
+                return;
+            }
+            if (info == null) {
+                return;
+            }
+            String bookUrl = bookUrlOf(info.book);
+            boolean word = "words".equals(cfg.auto.mode)
+                    || (info.content.length() > cfg.auto.chapterLimit);
+            if (word) {
+                try {
+                    java.util.ArrayList<Chunk> chunks = buildChunks(info.book, bookUrl,
+                            info.index, (cfg.auto.aheadChunks + 2) * cfg.auto.chunkSize,
+                            cfg.auto.chunkSize);
+                    if (!chunks.isEmpty()) {
+                        int pos = getJ0();
+                        if (pos < 0) {
+                            pos = 0;
+                        }
+                        int sp = stripBlocks(info.content.substring(0,
+                                Math.min(pos, info.content.length()))).length();
+                        int cursor = 0;
+                        int acc = 0;
+                        for (int i = 0; i < chunks.size(); i++) {
+                            int len = chunks.get(i).text.length();
+                            if (sp < acc + len) {
+                                cursor = i;
+                                break;
+                            }
+                            acc += len;
+                            cursor = i;
+                        }
+                        String st = chunkStatus(loadState(a, bookUrl), chunks.get(cursor).key);
+                        if ("done".equals(st)) {
+                            FooterStatus.set(a, "第" + (info.index + 1) + "章第" + (cursor + 1) + "块已配词");
+                        } else {
+                            FooterStatus.set(a, "第" + (info.index + 1) + "章第" + (cursor + 1) + "块未触发配词");
+                        }
+                        return;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            String st = status(loadState(a, bookUrl), info.index);
+            if (info.content.contains("ai://prompt/") || info.content.contains("ai://img/")
+                    || info.content.contains("<local_img>") || "done".equals(st)) {
+                FooterStatus.set(a, "第" + (info.index + 1) + "章已配词");
+            } else {
+                FooterStatus.set(a, "第" + (info.index + 1) + "章未触发配词");
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     // ================= 页脚忙碌指示 =================
