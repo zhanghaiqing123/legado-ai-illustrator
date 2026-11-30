@@ -21,6 +21,7 @@ import android.text.Layout;
 import android.text.StaticLayout;
 import android.provider.MediaStore;
 import android.text.TextPaint;
+import android.text.TextUtils;
 import android.util.Base64;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -29,6 +30,7 @@ import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import androidx.constraintlayout.widget.ConstraintLayout;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.EditText;
@@ -2976,7 +2978,19 @@ public final class AiInsert {
     }
 
     private static boolean enqueueImage(Activity a, ImageTask t, boolean front) {
-        if (t.key == null || imgQueued.contains(t.key)) {
+        boolean added = enqueueQuiet(t, front);
+        imgDispatch(a);
+        return added;
+    }
+
+    private static boolean enqueueQuiet(ImageTask t, boolean front) {
+        if (t == null || t.key == null) {
+            return false;
+        }
+        if (imgQueued.contains(t.key)) {
+            if (front) {
+                moveToFrontByKey(t.key);
+            }
             return false;
         }
         Long until = imgFailedUntil.get(t.key);
@@ -2989,8 +3003,39 @@ public final class AiInsert {
         } else {
             imgPending.addLast(t);
         }
-        imgDispatch(a);
         return true;
+    }
+
+    private static void moveToFrontByKey(String key) {
+        Iterator<ImageTask> it = imgPending.iterator();
+        while (it.hasNext()) {
+            ImageTask x = it.next();
+            if (x.key.equals(key)) {
+                it.remove();
+                imgPending.addFirst(x);
+                return;
+            }
+        }
+    }
+
+    private static void promoteCurrentPage(Info info, int pos) {
+        try {
+            java.util.ArrayList<String> keys = new java.util.ArrayList<String>();
+            Matcher m = IMG_TAG_P.matcher(info.content);
+            while (m.find()) {
+                if (m.start() < pos) {
+                    continue;
+                }
+                String key = "p:" + m.group(1);
+                if (imgQueued.contains(key)) {
+                    keys.add(key);
+                }
+            }
+            for (int i = keys.size() - 1; i >= 0; i--) {
+                moveToFrontByKey(keys.get(i));
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void imgDispatch(final Activity a) {
@@ -3323,51 +3368,55 @@ public final class AiInsert {
             pos = 0;
         }
         int limit = Math.max(1, cfg.autoAhead);
+        String bu = "";
+        try {
+            bu = str(info.book.getClass().getMethod("getBookUrl").invoke(info.book));
+        } catch (Throwable ignored) {
+        }
         if (!byChapters) {
-            String bu = "";
-            try {
-                bu = str(info.book.getClass().getMethod("getBookUrl").invoke(info.book));
-            } catch (Throwable ignored) {
-            }
             int existing = countAheadUnits(info, bu, pos);
             limit = Math.max(0, limit - existing);
-            if (limit == 0) {
-                return 0;
-            }
         }
-        Matcher m = IMG_TAG_P.matcher(info.content);
+        // 先做“当前页已有队列任务提前”，不受提前量限制
+        promoteCurrentPage(info, pos);
+        if (!byChapters && limit == 0) {
+            return 0;
+        }
+        java.util.ArrayList<ImageTask> newCur = new java.util.ArrayList<ImageTask>();
         int added = 0;
+        Matcher m = IMG_TAG_P.matcher(info.content);
         while (m.find()) {
             if (m.start() < pos) {
                 continue;
             }
             String src = m.group(1);
+            String key = "p:" + src;
+            if (imgQueued.contains(key)) {
+                continue;
+            }
+            if (!byChapters && added >= limit) {
+                break;
+            }
             String prompt = findPrompt(a, info.book, src);
             if (prompt == null) {
                 continue;
             }
             ImageTask t = new ImageTask();
             t.type = 0;
-            t.key = "p:" + src;
+            t.key = key;
             t.promptSrc = src;
             t.prompt = prompt;
             t.book = info.book;
             t.chapter = info.chapter;
             t.index = info.index;
-            if (enqueueImage(a, t, false)) {
-                added++;
-            }
-            if (!byChapters && added >= limit) {
-                break;
-            }
+            newCur.add(t);
+            added++;
+        }
+        for (int i = newCur.size() - 1; i >= 0; i--) {
+            enqueueQuiet(newCur.get(i), true);
         }
         // 后续章节：按章数或补足张数
         if (byChapters || added < limit) {
-            String bookUrl = "";
-            try {
-                bookUrl = str(info.book.getClass().getMethod("getBookUrl").invoke(info.book));
-            } catch (Throwable ignored) {
-            }
             int chaptersDone = 0;
             int last = info.index + (byChapters ? limit : 10);
             for (int i = info.index + 1; i <= last; i++) {
@@ -3377,7 +3426,7 @@ public final class AiInsert {
                 Object ch = null;
                 String content = null;
                 try {
-                    ch = findChapter(bookUrl, i);
+                    ch = findChapter(bu, i);
                     if (ch == null) {
                         break;
                     }
@@ -3392,24 +3441,28 @@ public final class AiInsert {
                 Matcher m2 = IMG_TAG_P.matcher(content);
                 while (m2.find()) {
                     String src = m2.group(1);
+                    String key = "p:" + src;
+                    if (imgQueued.contains(key)) {
+                        continue;
+                    }
+                    if (!byChapters && added >= limit) {
+                        break;
+                    }
                     String prompt = findPrompt(a, info.book, src);
                     if (prompt == null) {
                         continue;
                     }
                     ImageTask t = new ImageTask();
                     t.type = 0;
-                    t.key = "p:" + src;
+                    t.key = key;
                     t.promptSrc = src;
                     t.prompt = prompt;
                     t.book = info.book;
                     t.chapter = ch;
                     t.index = i;
-                    if (enqueueImage(a, t, false)) {
+                    if (enqueueQuiet(t, false)) {
                         added++;
                         chapterAdded++;
-                    }
-                    if (!byChapters && added >= limit) {
-                        break;
                     }
                 }
                 if (byChapters && chapterAdded > 0) {
@@ -3420,6 +3473,7 @@ public final class AiInsert {
                 }
             }
         }
+        imgDispatch(a);
         if (!quiet) {
             if (added == 0) {
                 toast(a, "当前页之后没有待生成的卡片");
@@ -6318,12 +6372,52 @@ public final class AiInsert {
     }
 
     private static final class FooterStatus {
-        private static TextView tv;
-        private static String base;
+        private static TextView view;
 
         static void reset() {
-            tv = null;
-            base = null;
+            view = null;
+        }
+
+        private static void install(Activity a) {
+            if (view != null && view.getContext() == a) {
+                return;
+            }
+            try {
+                View f = a.findViewById(resId(a, "ll_footer", "id"));
+                if (!(f instanceof ConstraintLayout)) {
+                    return;
+                }
+                ConstraintLayout cl = (ConstraintLayout) f;
+                View mid = cl.findViewById(resId(a, "tv_footer_middle", "id"));
+                View left = cl.findViewById(resId(a, "tv_footer_left", "id"));
+                if (mid == null) {
+                    return;
+                }
+                TextView tv = new TextView(a);
+                tv.setTextSize(12);
+                tv.setSingleLine(true);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                int id = View.generateViewId();
+                tv.setId(id);
+                ConstraintLayout.LayoutParams lp = new ConstraintLayout.LayoutParams(
+                        ConstraintLayout.LayoutParams.WRAP_CONTENT,
+                        ConstraintLayout.LayoutParams.WRAP_CONTENT);
+                lp.topToTopOf = -1;
+                lp.bottomToBottomOf = -1;
+                lp.rightToLeftOf = mid.getId();
+                if (left != null) {
+                    lp.leftToRightOf = left.getId();
+                    ConstraintLayout.LayoutParams llp =
+                            (ConstraintLayout.LayoutParams) left.getLayoutParams();
+                    llp.rightToLeftOf = id;
+                    left.setLayoutParams(llp);
+                } else {
+                    lp.leftToLeftOf = -1;
+                }
+                cl.addView(tv, lp);
+                view = tv;
+            } catch (Throwable ignored) {
+            }
         }
 
         static void set(Activity a, String s) {
@@ -6331,21 +6425,9 @@ public final class AiInsert {
                 if (a == null || a.isFinishing()) {
                     return;
                 }
-                if (tv == null || tv.getContext() != a) {
-                    int id = resId(a, "tv_footer_left", "id");
-                    View v = id == 0 ? null : a.findViewById(id);
-                    if (!(v instanceof TextView)) {
-                        return;
-                    }
-                    tv = (TextView) v;
-                    base = tv.getText().toString();
-                }
-                if (s == null || s.length() == 0) {
-                    tv.setText(base);
-                } else if (base == null || base.length() == 0) {
-                    tv.setText(s);
-                } else {
-                    tv.setText(base + " · " + s);
+                install(a);
+                if (view != null) {
+                    view.setText(s == null ? "" : s);
                 }
             } catch (Throwable ignored) {
             }
