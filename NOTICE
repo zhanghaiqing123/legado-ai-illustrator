@@ -1,0 +1,23 @@
+Legado AI Illustrator（阅读 · AI 插图版）
+========================================
+
+本项目基于 Legado（开源阅读）3.26.042717 二次开发。
+Legado: https://github.com/gedoor/legado
+License: GPLv3
+
+新增代码：src/com/ai/reading/AiInsert.java
+本项目整体遵循 GPLv3。
+
+生图接口
+--------
+HexAnima: https://github.com/zhanghaiqing123/hexanima
+本项目的生图功能默认对接其本地 8081 接口。
+
+编写说明
+--------
+本项目由 DSHA + DeepSeek v4.1 Flash 编写。
+
+免责声明
+--------
+本项目仅供个人学习与自用，请遵守当地法律法规及服务商条款。
+使用云端 LLM、生图服务产生的费用与内容由使用者自行承担。
