@@ -22,6 +22,8 @@
 
 ## 功能特性
 
+> v2.0.0 起，阅读页 AI 入口升级为底部「AI / 词图」面板：状态头、快捷操作、分组行、蓝字主题。
+
 ### AI 配词
 
 - 多套 API 配置（OpenAI 兼容），默认 DeepSeek，自动关闭 thinking；
@@ -68,7 +70,7 @@
 
 > ⚠️ 本 APK 使用自签名，**与官方阅读签名不同**。安装前请先备份，再卸载官方版；覆盖安装会失败。
 
-1. 下载 [`Legado-AI-Illustrator-v1.0.8.apk`](https://github.com/zhanghaiqing123/legado-ai-illustrator/releases/download/v1.0.8/Legado-AI-Illustrator-v1.0.8.apk)；
+1. 下载 [`Legado-AI-Illustrator-v2.0.0.apk`](https://github.com/zhanghaiqing123/legado-ai-illustrator/releases/download/v2.0.0/Legado-AI-Illustrator-v2.0.0.apk)；
 2. 卸载手机上的官方「阅读」；
 3. 安装 APK；
 4. 应用名仍显示「阅读」（底层是 Legado），只是安装包文件名改成了 `Legado-AI-Illustrator`。

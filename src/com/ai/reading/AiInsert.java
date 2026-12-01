@@ -143,7 +143,539 @@ public final class AiInsert {
         }
     }
 
+    private static Sheet activeSheet;
+
+    private static int attrColor(Activity a, int attr, int def) {
+        try {
+            android.util.TypedValue tv = new android.util.TypedValue();
+            if (a.getTheme().resolveAttribute(attr, tv, true)) {
+                if (tv.resourceId != 0) {
+                    return a.getResources().getColor(tv.resourceId);
+                }
+                return tv.data;
+            }
+        } catch (Throwable ignored) {
+        }
+        return def;
+    }
+
+    private static final class Sheet {
+        final Activity a;
+        final Dialog d;
+        final LinearLayout root;
+        final LinearLayout body;
+        final LinearLayout chips;
+        TextView statusView;
+        final int textColor;
+        final int subColor;
+        final int headingColor;
+        final int directColor;
+
+        Sheet(Activity a, String title, String status) {
+            this.a = a;
+            int bgColor = attrColor(a, android.R.attr.colorBackground, 0xFFFFFFFF);
+            int lum = ((bgColor >> 16) & 0xff) + ((bgColor >> 8) & 0xff) + (bgColor & 0xff);
+            boolean dark = lum < 384;
+            this.textColor = dark ? 0xFFD6E0F5 : 0xFF1B3A6B;
+            this.subColor = dark ? 0xFF9FB7E8 : 0xFF4A6A9A;
+            this.headingColor = dark ? 0xFFB8C9EA : 0xFF1B3A6B;
+            this.directColor = dark ? 0xFFE6E6E6 : 0xFF000000;
+            d = new Dialog(a);
+            d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+            root = new LinearLayout(a);
+            root.setOrientation(LinearLayout.VERTICAL);
+            int p = dp(a, 16);
+            root.setPadding(p, dp(a, 6), p, p);
+            android.graphics.drawable.GradientDrawable bg =
+                    new android.graphics.drawable.GradientDrawable();
+            bg.setColor(attrColor(a, android.R.attr.colorBackground, 0xFFFFFFFF));
+            float r = dp(a, 18);
+            bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+            root.setBackground(bg);
+
+            LinearLayout head = new LinearLayout(a);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            TextView tvTitle = new TextView(a);
+            tvTitle.setText(title);
+            tvTitle.setTextSize(18);
+            tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            tvTitle.setTextColor(headingColor);
+            head.addView(tvTitle, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView close = new TextView(a);
+            close.setText("✕");
+            close.setTextSize(16);
+            close.setTextColor(subColor);
+            close.setPadding(dp(a, 8), dp(a, 4), dp(a, 8), dp(a, 4));
+            close.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    d.dismiss();
+                }
+            });
+            head.addView(close);
+            root.addView(head);
+
+            if (status != null && status.length() > 0) {
+                TextView st = new TextView(a);
+                st.setText(status);
+                st.setTextSize(12);
+                st.setTextColor(headingColor);
+                st.setPadding(0, dp(a, 2), 0, dp(a, 6));
+                statusView = st;
+                root.addView(st);
+            }
+
+            chips = new LinearLayout(a);
+            chips.setOrientation(LinearLayout.HORIZONTAL);
+            chips.setPadding(0, dp(a, 4), 0, dp(a, 6));
+            root.addView(chips);
+
+            ScrollView sv = new ScrollView(a);
+            body = new LinearLayout(a);
+            body.setOrientation(LinearLayout.VERTICAL);
+            sv.addView(body);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            root.addView(sv, lp);
+
+            d.setContentView(root);
+            d.setCanceledOnTouchOutside(true);
+            android.view.Window w = d.getWindow();
+            if (w != null) {
+                w.setBackgroundDrawable(new ColorDrawable(0x00000000));
+                w.setGravity(Gravity.BOTTOM);
+                int h = (int) (a.getResources().getDisplayMetrics().heightPixels * 0.85f);
+                w.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, h);
+                w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                w.setDimAmount(0.45f);
+            }
+        }
+
+        void chip(String text, final Runnable r) {
+            TextView tv = new TextView(a);
+            tv.setText(text);
+            tv.setTextSize(13);
+            tv.setTextColor(textColor);
+            tv.setPadding(dp(a, 12), dp(a, 7), dp(a, 12), dp(a, 7));
+            android.graphics.drawable.GradientDrawable bg =
+                    new android.graphics.drawable.GradientDrawable();
+            bg.setColor(attrColor(a, android.R.attr.colorControlHighlight, 0x11000000));
+            bg.setCornerRadius(dp(a, 18));
+            tv.setBackground(bg);
+            tv.setClickable(true);
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    try {
+                        r.run();
+                    } catch (Throwable t) {
+                        showError(a, "操作失败", t);
+                    }
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(a, 8);
+            chips.addView(tv, lp);
+        }
+
+        void section(String title) {
+            TextView tv = new TextView(a);
+            tv.setText(title);
+            tv.setTextSize(12);
+            tv.setTextColor(headingColor);
+            tv.setPadding(dp(a, 4), dp(a, 14), 0, dp(a, 4));
+            body.addView(tv);
+        }
+
+        void row(String icon, String title, String sub, final Runnable r) {
+            row(icon, title, sub, false, r);
+        }
+
+        void row(String icon, String title, String sub, boolean direct, final Runnable r) {
+            LinearLayout row = new LinearLayout(a);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(a, 4), dp(a, 10), dp(a, 4), dp(a, 10));
+            row.setClickable(true);
+            try {
+                android.util.TypedValue tv = new android.util.TypedValue();
+                if (a.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+                        && tv.resourceId != 0) {
+                    row.setBackgroundResource(tv.resourceId);
+                }
+            } catch (Throwable ignored) {
+            }
+            TextView ic = new TextView(a);
+            ic.setText(icon);
+            ic.setTextSize(16);
+            ic.setTextColor(subColor);
+            ic.setGravity(Gravity.CENTER);
+            row.addView(ic, new LinearLayout.LayoutParams(dp(a, 30),
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            LinearLayout txt = new LinearLayout(a);
+            txt.setOrientation(LinearLayout.VERTICAL);
+            TextView t1 = new TextView(a);
+            t1.setText(title);
+            t1.setTextSize(15);
+            t1.setTextColor(textColor);
+            txt.addView(t1);
+            if (sub != null && sub.length() > 0) {
+                TextView t2 = new TextView(a);
+                t2.setText(sub);
+                t2.setTextSize(12);
+                t2.setTextColor(subColor);
+                txt.addView(t2);
+            }
+            row.addView(txt, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView arrow = new TextView(a);
+            arrow.setText(direct ? "▶" : "⋮");
+            arrow.setTextSize(direct ? 12 : 16);
+            arrow.setTextColor(direct ? directColor : subColor);
+            row.addView(arrow);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    try {
+                        r.run();
+                    } catch (Throwable t) {
+                        showError(a, "操作失败", t);
+                    }
+                }
+            });
+            body.addView(row);
+        }
+
+        void setStatus(String s) {
+            if (statusView != null && s != null) {
+                statusView.setText(s);
+            }
+        }
+
+        boolean isShowing() {
+            return d.isShowing();
+        }
+
+        void show() {
+            activeSheet = this;
+            d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+                @Override
+                public void onDismiss(DialogInterface di) {
+                    if (activeSheet == Sheet.this) {
+                        activeSheet = null;
+                    }
+                }
+            });
+            d.show();
+        }
+
+        void dismiss() {
+            try {
+                d.dismiss();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static String readPanelStatus(Activity a, Cfg cfg, ImageCfg icfg, Info info) {
+        int q = imgPending.size() + (imgRunning ? 1 : 0);
+        if (info == null) {
+            return "未打开章节";
+        }
+        return "第" + (info.index + 1) + "章 · "
+                + (cfg.auto.promptEnabled ? "自动配词开" : "自动配词关")
+                + " · 生图队列 " + q + " 张 · " + providerName(icfg.provider);
+    }
+
     private static void showMenu(final Activity a, final boolean readMode) {
+        if (activeSheet != null) {
+            activeSheet.dismiss();
+        }
+        Cfg cfg = loadConfig(a);
+        Info info = null;
+        if (readMode) {
+            try {
+                info = loadInfo();
+            } catch (Throwable ignored) {
+            }
+        }
+        final Info finfo = info;
+        ImageCfg icfg = loadImageCfg(a);
+        String status;
+        if (readMode) {
+            status = readPanelStatus(a, cfg, icfg, info);
+        } else {
+            status = "API：" + cfg.activeProfile + " · 预设：" + cfg.activePreset
+                    + " · 生图：" + providerName(icfg.provider);
+        }
+        Sheet sh = new Sheet(a, readMode ? "AI 配图" : "AI 配图设置", status);
+
+        if (readMode) {
+            sh.chip("配词", new Runnable() {
+                @Override
+                public void run() {
+                    if (finfo == null) {
+                        toast(a, "请先打开一章");
+                        return;
+                    }
+                    runSilent(a, finfo);
+                }
+            });
+            sh.chip("生图当前页", new Runnable() {
+                @Override
+                public void run() {
+                    imageFromCurrentPage(a);
+                }
+            });
+            sh.chip("停止", new Runnable() {
+                @Override
+                public void run() {
+                    stopImageQueue(a);
+                }
+            });
+            sh.chip("刷新", new Runnable() {
+                @Override
+                public void run() {
+                    refreshPage(a);
+                }
+            });
+
+            sh.section("配词");
+            sh.row("◇", "显式测试", "弹窗查看这次配词结果", true, new Runnable() {
+                @Override
+                public void run() {
+                    if (finfo == null) {
+                        toast(a, "请先打开一章");
+                        return;
+                    }
+                    runExplicit(a, finfo);
+                }
+            });
+            sh.row("◆", "静默配词", finfo == null ? "请先打开一章"
+                    : ("当前章 " + finfo.content.length() + " 字"), true, new Runnable() {
+                @Override
+                public void run() {
+                    if (finfo == null) {
+                        toast(a, "请先打开一章");
+                        return;
+                    }
+                    runSilent(a, finfo);
+                }
+            });
+            sh.row("●", "自动模式", ("words".equals(cfg.auto.mode) ? "按块" : "按章节")
+                    + " · " + (cfg.auto.promptEnabled ? "开" : "关"), new Runnable() {
+                @Override
+                public void run() {
+                    manageAuto(a, true);
+                }
+            });
+            sh.row("▤", "预设", cfg.activePreset, new Runnable() {
+                @Override
+                public void run() {
+                    quickPreset(a, true, sh);
+                }
+            });
+            sh.row("▣", "本书设定", "$2/$3… 自定义", new Runnable() {
+                @Override
+                public void run() {
+                    manageBindings(a, true);
+                }
+            });
+            sh.row("◈", "API 配置", cfg.activeProfile, new Runnable() {
+                @Override
+                public void run() {
+                    quickProfile(a, true, sh);
+                }
+            });
+
+            sh.section("生图");
+            sh.row("▦", "生图（当前页起）", "按提前量 " + icfg.autoAhead
+                    + ("chapters".equals(icfg.autoScope) ? " 章" : " 张"), true, new Runnable() {
+                @Override
+                public void run() {
+                    imageFromCurrentPage(a);
+                }
+            });
+            sh.row("▧", "生图设置", providerName(icfg.provider) + " · "
+                    + (icfg.width + "×" + icfg.height), new Runnable() {
+                @Override
+                public void run() {
+                    manageImage(a, true);
+                }
+            });
+            sh.row("▶", "自动生图", icfg.autoEnabled ? "开" : "关", true, new Runnable() {
+                @Override
+                public void run() {
+                    ImageCfg c = loadImageCfg(a);
+                    c.autoEnabled = !c.autoEnabled;
+                    try {
+                        saveImageCfg(a, c);
+                    } catch (Throwable t) {
+                        showError(a, "保存失败", t);
+                    }
+                    toast(a, c.autoEnabled ? "自动生图已开" : "自动生图已关");
+                    showMenu(a, true);
+                }
+            });
+
+            sh.section("诊断");
+            sh.row("◐", "上次发送", "原文 + 最终提示词", new Runnable() {
+                @Override
+                public void run() {
+                    showLast(a);
+                }
+            });
+            sh.row("◑", "AI 原始返回", "模型返回的原文", new Runnable() {
+                @Override
+                public void run() {
+                    showAiResponse(a);
+                }
+            });
+            sh.row("◒", "预览发送内容", "不发送，只看最终消息", new Runnable() {
+                @Override
+                public void run() {
+                    previewMessages(a);
+                }
+            });
+
+            sh.section("清理");
+            sh.row("▨", "清除本章 AI 插图", "提示词卡 / 成图", new Runnable() {
+                @Override
+                public void run() {
+                    clearInsertsMenu(a, true);
+                }
+            });
+            sh.row("▩", "清除本书 AI 配图", "按范围 + 类型", new Runnable() {
+                @Override
+                public void run() {
+                    clearBookMenu(a, true);
+                }
+            });
+        } else {
+            sh.section("配词");
+            sh.row("◈", "API 配置", cfg.activeProfile, new Runnable() {
+                @Override
+                public void run() {
+                    quickProfile(a, false, sh);
+                }
+            });
+            sh.row("▤", "预设", cfg.activePreset, new Runnable() {
+                @Override
+                public void run() {
+                    quickPreset(a, false, sh);
+                }
+            });
+            sh.row("●", "自动模式", ("words".equals(cfg.auto.mode) ? "按块" : "按章节")
+                    + " · " + (cfg.auto.promptEnabled ? "开" : "关"), new Runnable() {
+                @Override
+                public void run() {
+                    manageAuto(a, false);
+                }
+            });
+            sh.section("生图");
+            sh.row("▧", "生图设置", providerName(icfg.provider) + " · "
+                    + (icfg.width + "×" + icfg.height), new Runnable() {
+                @Override
+                public void run() {
+                    manageImage(a, false);
+                }
+            });
+            sh.row("▨", "图片清理", "全书架成图", new Runnable() {
+                @Override
+                public void run() {
+                    manageCleanup(a, false);
+                }
+            });
+        }
+        sh.show();
+        if (readMode) {
+            final Handler h = new Handler(Looper.getMainLooper());
+            final Runnable upd = new Runnable() {
+                @Override
+                public void run() {
+                    if (sh.isShowing()) {
+                        try {
+                            Cfg c2 = loadConfig(a);
+                            ImageCfg i2 = loadImageCfg(a);
+                            Info in2 = null;
+                            try {
+                                in2 = loadInfo();
+                            } catch (Throwable ignored) {
+                            }
+                            sh.setStatus(readPanelStatus(a, c2, i2, in2));
+                        } catch (Throwable ignored) {
+                        }
+                        h.postDelayed(this, 2000);
+                    }
+                }
+            };
+            h.postDelayed(upd, 1500);
+        }
+    }
+
+    private static void quickProfile(final Activity a, final boolean readMode, final Sheet sh) {
+        final Cfg cfg = loadConfig(a);
+        String[] items = new String[cfg.profiles.size() + 1];
+        for (int i = 0; i < cfg.profiles.size(); i++) {
+            Profile p = cfg.profiles.get(i);
+            items[i] = (p.name.equals(cfg.activeProfile) ? "● " : "○ ") + p.name;
+        }
+        items[items.length - 1] = "＋ 管理…";
+        new AlertDialog.Builder(a)
+                .setTitle("切换 API 配置")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if (which == cfg.profiles.size()) {
+                            manageProfiles(a, readMode);
+                            return;
+                        }
+                        cfg.activeProfile = cfg.profiles.get(which).name;
+                        try {
+                            saveConfig(a, cfg);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        showMenu(a, readMode);
+                    }
+                })
+                .show();
+    }
+
+    private static void quickPreset(final Activity a, final boolean readMode, final Sheet sh) {
+        final Cfg cfg = loadConfig(a);
+        final List<File> files = listPresets(a);
+        String[] items = new String[files.size() + 1];
+        for (int i = 0; i < files.size(); i++) {
+            String n = files.get(i).getName();
+            items[i] = (n.equals(cfg.activePreset) ? "● " : "○ ") + n;
+        }
+        items[items.length - 1] = "＋ 管理…";
+        new AlertDialog.Builder(a)
+                .setTitle("切换预设")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if (which == files.size()) {
+                            managePresets(a, readMode);
+                            return;
+                        }
+                        cfg.activePreset = files.get(which).getName();
+                        try {
+                            saveConfig(a, cfg);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        showMenu(a, readMode);
+                    }
+                })
+                .show();
+    }
+
+    private static void showMenuLegacy(final Activity a, final boolean readMode) {
         final Cfg cfg = loadConfig(a);
         Info tmpInfo = null;
         if (readMode) {
@@ -314,22 +846,18 @@ public final class AiInsert {
                 color = sample.getCurrentTextColor();
             }
 
-            ImageView iv = new ImageView(a);
-            int icon = resId(a, "ic_translate", "drawable");
-            if (icon == 0) {
-                icon = resId(a, "ic_auto_page", "drawable");
-            }
-            if (icon != 0) {
-                iv.setImageResource(icon);
-            } else {
-                iv.setImageResource(android.R.drawable.ic_menu_edit);
-            }
-            iv.setColorFilter(color);
-            iv.setLayoutParams(new LinearLayout.LayoutParams(dp(a, 20), dp(a, 20)));
-            item.addView(iv);
+            TextView ai = new TextView(a);
+            ai.setText("AI");
+            ai.setTextSize(11);
+            ai.setTypeface(Typeface.DEFAULT_BOLD);
+            ai.setTextColor(color);
+            ai.setGravity(Gravity.CENTER);
+            ai.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(a, 20)));
+            item.addView(ai);
 
             TextView tv = new TextView(a);
-            tv.setText("配词");
+            tv.setText("词图");
             tv.setTextSize(12);
             tv.setSingleLine(true);
             tv.setTextColor(color);
@@ -347,12 +875,7 @@ public final class AiInsert {
                         if (a.isFinishing()) {
                             return;
                         }
-                        Info info = loadInfo();
-                        if (info == null) {
-                            Busy.flash(a, "请先打开一章", 2000);
-                            return;
-                        }
-                        runSilent(a, info);
+                        showMenu(a, true);
                     } catch (Throwable t) {
                         Busy.flash(a, "配词失败：" + shortMsg(t), 3000);
                         log(a, "silent click: " + t);
@@ -952,7 +1475,21 @@ public final class AiInsert {
                             }
                             Profile p = c.profiles.get(which);
                             if (p.name.equals(c.activeProfile)) {
-                                editProfileFlow(a, c, p, readMode);
+                                new AlertDialog.Builder(a)
+                                        .setTitle("编辑 API 配置")
+                                        .setItems(new String[]{ic("简单编辑（填空）"), ic("纯 JSON 编辑")},
+                                                new DialogInterface.OnClickListener() {
+                                                    @Override
+                                                    public void onClick(DialogInterface dd, int w) {
+                                                        if (w == 0) {
+                                                            simpleProfileFlow(a, c, readMode, p);
+                                                        } else {
+                                                            editProfileFlow(a, c, p, readMode);
+                                                        }
+                                                    }
+                                                })
+                                        .setNegativeButton("取消", null)
+                                        .show();
                             } else {
                                 c.activeProfile = p.name;
                                 saveConfig(a, c);
@@ -995,6 +1532,11 @@ public final class AiInsert {
     }
 
     private static void simpleProfileFlow(final Activity a, final Cfg c, final boolean readMode) {
+        simpleProfileFlow(a, c, readMode, null);
+    }
+
+    private static void simpleProfileFlow(final Activity a, final Cfg c, final boolean readMode,
+                                          final Profile existing) {
         final float dp = a.getResources().getDisplayMetrics().density;
         LinearLayout ll = new LinearLayout(a);
         ll.setOrientation(LinearLayout.VERTICAL);
@@ -1002,25 +1544,28 @@ public final class AiInsert {
 
         final EditText etName = new EditText(a);
         etName.setSingleLine(true);
-        etName.setText("配置" + (c.profiles.size() + 1));
+        etName.setText(existing == null ? ("配置" + (c.profiles.size() + 1)) : existing.name);
         ll.addView(label(a, "名称"));
         ll.addView(etName);
 
         final EditText etBase = new EditText(a);
         etBase.setSingleLine(true);
-        etBase.setText(DEF_BASE);
+        etBase.setText(existing == null ? DEF_BASE : existing.baseUrl);
         ll.addView(label(a, "接口地址（Base URL，通常以 /v1 结尾）"));
         ll.addView(etBase);
 
         final EditText etKey = new EditText(a);
         etKey.setSingleLine(true);
         etKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        if (existing != null) {
+            etKey.setText(existing.apiKey);
+        }
         ll.addView(label(a, "API Key"));
         ll.addView(etKey);
 
         final EditText etModel = new EditText(a);
         etModel.setSingleLine(true);
-        etModel.setText(DEF_MODEL);
+        etModel.setText(existing == null ? DEF_MODEL : existing.model);
         android.widget.Button btnPull = new android.widget.Button(a);
         btnPull.setText("拉取模型");
         btnPull.setAllCaps(false);
@@ -1040,21 +1585,21 @@ public final class AiInsert {
         final EditText etTemp = new EditText(a);
         etTemp.setSingleLine(true);
         etTemp.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        etTemp.setText("0.7");
+        etTemp.setText(existing == null ? "0.7" : String.valueOf(existing.temperature));
         ll.addView(label(a, "温度（0~2）"));
         ll.addView(etTemp);
 
         final EditText etMax = new EditText(a);
         etMax.setSingleLine(true);
         etMax.setInputType(InputType.TYPE_CLASS_NUMBER);
-        etMax.setText("4000");
+        etMax.setText(existing == null ? "4000" : String.valueOf(existing.maxTokens));
         ll.addView(label(a, "最大 tokens"));
         ll.addView(etMax);
 
         final EditText etTimeout = new EditText(a);
         etTimeout.setSingleLine(true);
         etTimeout.setInputType(InputType.TYPE_CLASS_NUMBER);
-        etTimeout.setText("180");
+        etTimeout.setText(existing == null ? "180" : String.valueOf(existing.timeoutSec));
         ll.addView(label(a, "超时（秒）"));
         ll.addView(etTimeout);
 
@@ -1064,14 +1609,18 @@ public final class AiInsert {
         etExtra.setGravity(Gravity.TOP | Gravity.START);
         etExtra.setTypeface(Typeface.MONOSPACE);
         etExtra.setTextSize(12);
-        etExtra.setText("{\n  \"reasoning_effort\": \"low\"\n}");
+        if (existing != null && existing.extraBody != null) {
+            etExtra.setText(existing.extraBody.toString());
+        } else {
+            etExtra.setText("{\n  \"reasoning_effort\": \"low\"\n}");
+        }
         ll.addView(label(a, "附加 JSON（可空，用于思考强度/思维链等）"));
         ll.addView(etExtra);
 
         ScrollView sv = new ScrollView(a);
         sv.addView(ll);
         new AlertDialog.Builder(a)
-                .setTitle("新建 API 配置（简单版本）")
+                .setTitle(existing == null ? "新建 API 配置（简单版本）" : "编辑 API 配置（简单版本）")
                 .setView(sv)
                 .setPositiveButton("保存", new DialogInterface.OnClickListener() {
                     @Override
@@ -1116,7 +1665,18 @@ public final class AiInsert {
                             if (ex.length() > 0) {
                                 np.extraBody = new JSONObject(ex);
                             }
-                            c.profiles.add(np);
+                            if (existing == null) {
+                                c.profiles.add(np);
+                            } else {
+                                existing.name = np.name;
+                                existing.baseUrl = np.baseUrl;
+                                existing.apiKey = np.apiKey;
+                                existing.model = np.model;
+                                existing.temperature = np.temperature;
+                                existing.maxTokens = np.maxTokens;
+                                existing.timeoutSec = np.timeoutSec;
+                                existing.extraBody = np.extraBody;
+                            }
                             c.activeProfile = np.name;
                             saveConfig(a, c);
                             toast(a, "已保存：" + np.name);
@@ -2582,7 +3142,11 @@ public final class AiInsert {
             }
             final String prompt = findPrompt(a, info.book, src);
             if (prompt == null) {
-                toast(a, "找不到这张卡片的提示词");
+                try {
+                    removeTagFromChapter(info.book, info.chapter, info.index, src, a);
+                } catch (Throwable ignored) {
+                }
+                toast(a, "提示词已失效，已从正文移除");
                 return;
             }
             new AlertDialog.Builder(a)
@@ -2925,6 +3489,12 @@ public final class AiInsert {
     private static final ArrayDeque<ImageTask> imgPending = new ArrayDeque<ImageTask>();
     private static final java.util.HashSet<String> imgQueued = new java.util.HashSet<String>();
     private static boolean imgRunning = false;
+    private static boolean imageStopRequested = false;
+    private static String imgRunningKey = "";
+    private static final java.util.HashSet<String> imgMissing = new java.util.HashSet<String>();
+    private static final java.util.HashSet<String> dirtyChapters = new java.util.HashSet<String>();
+    private static boolean imageQueueDirty = true;
+    private static long lastQueueRebuild = 0L;
     private static long lastImgStart = 0L;
     private static long imgTaskStartAt = 0L;
     private static long lastAutoImageCheck = 0L;
@@ -2941,9 +3511,22 @@ public final class AiInsert {
         Object chapter;
         int index;
         int attempts;
+        boolean manual;
     }
 
     private static void enqueuePrompt(Activity a, Info info, String src, String prompt, boolean front) {
+        try {
+            String fresh = readContentObj(info.book, info.chapter);
+            String tag = "<img src=\"" + src + "\">";
+            if (fresh == null || !fresh.contains(tag)) {
+                toast(a, "这张提示词卡已失效（正文里找不到）");
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        String key = "p:" + src;
+        imgMissing.remove(key);
+        imgFailedUntil.remove(key);
         ImageTask t = new ImageTask();
         t.type = 0;
         t.key = "p:" + src;
@@ -2952,6 +3535,7 @@ public final class AiInsert {
         t.book = info.book;
         t.chapter = info.chapter;
         t.index = info.index;
+        t.manual = true;
         enqueueImage(a, t, front);
     }
 
@@ -2974,6 +3558,7 @@ public final class AiInsert {
         t.book = info.book;
         t.chapter = info.chapter;
         t.index = info.index;
+        t.manual = true;
         enqueueImage(a, t, front);
     }
 
@@ -2993,11 +3578,15 @@ public final class AiInsert {
             }
             return false;
         }
+        if (imgMissing.contains(t.key)) {
+            return false;
+        }
         Long until = imgFailedUntil.get(t.key);
         if (until != null && until.longValue() > System.currentTimeMillis()) {
             return false;
         }
         imgQueued.add(t.key);
+        imageStopRequested = false;
         if (front) {
             imgPending.addFirst(t);
         } else {
@@ -3038,8 +3627,74 @@ public final class AiInsert {
         }
     }
 
+    private static void stopImageQueue(Activity a) {
+        imageStopRequested = true;
+        imgPending.clear();
+        imgQueued.clear();
+        if (imgRunningKey != null && imgRunningKey.length() > 0) {
+            imgQueued.add(imgRunningKey);
+        }
+        FooterStatus.set(a, "生图已停止");
+        toast(a, "已停止：待办队列已清空，当前这张完成后不再继续");
+    }
+
+    private static void refreshPage(Activity a) {
+        try {
+            Info info = loadInfo();
+            if (info == null) {
+                toast(a, "请先打开一章");
+                return;
+            }
+            dirtyChapters.remove(bookUrlOf(info.book) + "#" + info.index);
+            reloadChapter(info.index);
+            refreshReaderView(a);
+        } catch (Throwable t) {
+            showError(a, "刷新失败", t);
+        }
+    }
+
+    private static void rebuildImageQueue(final Activity a) {
+        if (a == null || a.isFinishing()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastQueueRebuild < 400L) {
+            return;
+        }
+        lastQueueRebuild = now;
+        java.util.ArrayList<ImageTask> manual = new java.util.ArrayList<ImageTask>();
+        Iterator<ImageTask> it = imgPending.iterator();
+        while (it.hasNext()) {
+            ImageTask t = it.next();
+            if (t.manual) {
+                manual.add(t);
+                it.remove();
+            }
+        }
+        imgPending.clear();
+        imgQueued.clear();
+        if (imgRunningKey != null && imgRunningKey.length() > 0) {
+            imgQueued.add(imgRunningKey);
+        }
+        for (int i = 0; i < manual.size(); i++) {
+            imgQueued.add(manual.get(i).key);
+        }
+        ImageCfg cfg = loadImageCfg(a);
+        if (cfg.autoEnabled) {
+            collectImageTasks(a, true, false);
+        }
+        for (int i = manual.size() - 1; i >= 0; i--) {
+            enqueueQuiet(manual.get(i), true);
+        }
+        imgDispatch(a);
+        imageQueueDirty = false;
+    }
+
     private static void imgDispatch(final Activity a) {
         if (a == null || a.isFinishing()) {
+            return;
+        }
+        if (imageStopRequested) {
             return;
         }
         if (imgRunning) {
@@ -3062,6 +3717,7 @@ public final class AiInsert {
             return;
         }
         imgRunning = true;
+        imgRunningKey = t.key;
         lastImgStart = System.currentTimeMillis();
         imgTaskStartAt = lastImgStart;
         Busy.start(a, "生图中", true);
@@ -3083,6 +3739,15 @@ public final class AiInsert {
                     a.runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
+                            if (imageStopRequested) {
+                                imgRunning = false;
+                                if (imgRunningKey.equals(t.key)) {
+                                    imgRunningKey = "";
+                                }
+                                Busy.stop();
+                                toast(a, "已停止生图");
+                                return;
+                            }
                             try {
                                 applyImageTask(a, t, r);
                                 refreshReaderView(a);
@@ -3090,6 +3755,22 @@ public final class AiInsert {
                                     toast(a, "生图完成");
                                 }
                             } catch (Throwable e) {
+                                boolean missing = shortMsg(e).contains("找不到");
+                                if (missing) {
+                                    imgMissing.add(t.key);
+                                    imgFailedUntil.put(t.key, Long.valueOf(Long.MAX_VALUE));
+                                    try {
+                                        removeTagFromChapter(t.book, t.chapter, t.index,
+                                                t.type == 0 ? t.promptSrc : t.oldSrc, a);
+                                    } catch (Throwable ignored) {
+                                    }
+                                    if (t.type == 0) {
+                                        removePromptMeta(t.book, t.promptSrc);
+                                    }
+                                } else {
+                                    imgFailedUntil.put(t.key, Long.valueOf(
+                                            System.currentTimeMillis() + 10 * 60 * 1000L));
+                                }
                                 toast(a, "生图保存失败：" + shortMsg(e));
                                 log(a, "applyImageTask: " + e);
                             }
@@ -3133,6 +3814,9 @@ public final class AiInsert {
 
     private static void finishImgTask(Activity a, ImageTask t, boolean removeKey) {
         imgRunning = false;
+        if (imgRunningKey.equals(t.key)) {
+            imgRunningKey = "";
+        }
         if (removeKey) {
             imgQueued.remove(t.key);
         }
@@ -3195,10 +3879,13 @@ public final class AiInsert {
                 syncBookPos(t.book, t.index, getJ0());
             }
             scheduleReload(a, t.index);
-        } else if (t.index == cur + 1) {
-            clearChapterField("o0");
-        } else if (t.index == cur - 1) {
-            clearChapterField("m0");
+        } else {
+            markDirty(t.book, t.index);
+            if (t.index == cur + 1) {
+                clearChapterField("o0");
+            } else if (t.index == cur - 1) {
+                clearChapterField("m0");
+            }
         }
     }
 
@@ -3271,6 +3958,51 @@ public final class AiInsert {
         return null;
     }
 
+    private static void removeTagFromChapter(Object book, Object chapter, int index,
+                                             String src, Activity a) throws Exception {
+        String content = readContentObj(book, chapter);
+        if (content == null) {
+            return;
+        }
+        String nc = content;
+        String[] qs = new String[]{"\"", "'"};
+        for (int i = 0; i < qs.length; i++) {
+            String tag = "<img src=" + qs[i] + src + qs[i] + ">";
+            int p = nc.indexOf(tag);
+            if (p >= 0) {
+                int oldJ = getJ0();
+                nc = nc.replace(tag, "");
+                if (index == currentIndex() && oldJ > p) {
+                    setJ0(oldJ - tag.length());
+                }
+                break;
+            }
+        }
+        if (!nc.equals(content)) {
+            writeContentObj(book, chapter, nc);
+            markDirty(book, index);
+            if (index == currentIndex()) {
+                scheduleReload(a, index);
+            }
+        }
+    }
+
+    private static void removePromptMeta(Object book, String promptSrc) {
+        try {
+            File dir = imageFileFor(book, promptSrc).getParentFile().getParentFile();
+            File mf = new File(dir, "ai_images.json");
+            if (!mf.exists()) {
+                return;
+            }
+            synchronized (META_LOCK) {
+                JSONObject root = new JSONObject(readText(mf));
+                root.remove(promptSrc);
+                writeText(mf, root.toString(2));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static void updateImageMetaBySrc(Object book, String oldSrc, String newSrc, ImgResult r) {
         try {
             File dir = imageFileFor(book, newSrc).getParentFile().getParentFile();
@@ -3303,12 +4035,6 @@ public final class AiInsert {
     private static int countAheadUnits(Info info, String bookUrl, int pos) {
         int n = 0;
         try {
-            Matcher im = IMG_DONE_P.matcher(info.content);
-            while (im.find()) {
-                if (im.start() >= pos) {
-                    n++;
-                }
-            }
             Matcher pm = IMG_TAG_P.matcher(info.content);
             while (pm.find()) {
                 if (pm.start() >= pos && imgQueued.contains("p:" + pm.group(1))) {
@@ -3317,7 +4043,7 @@ public final class AiInsert {
             }
         } catch (Throwable ignored) {
         }
-        for (int i = info.index + 1; i <= info.index + 5; i++) {
+        for (int i = info.index + 1; i <= info.index + 1; i++) {
             try {
                 Object ch = findChapter(bookUrl, i);
                 if (ch == null) {
@@ -3326,10 +4052,6 @@ public final class AiInsert {
                 String content = readContentObj(info.book, ch);
                 if (content == null) {
                     continue;
-                }
-                Matcher im = IMG_DONE_P.matcher(content);
-                while (im.find()) {
-                    n++;
                 }
                 Matcher pm = IMG_TAG_P.matcher(content);
                 while (pm.find()) {
@@ -3345,10 +4067,10 @@ public final class AiInsert {
     }
 
     private static void imageFromCurrentPage(final Activity a) {
-        collectImageTasks(a, false);
+        collectImageTasks(a, false, true);
     }
 
-    private static int collectImageTasks(final Activity a, final boolean quiet) {
+    private static int collectImageTasks(final Activity a, final boolean quiet, final boolean dispatch) {
         Info info;
         try {
             info = loadInfo();
@@ -3360,6 +4082,13 @@ public final class AiInsert {
                 toast(a, "请先打开一章");
             }
             return 0;
+        }
+        try {
+            String fresh = readContentObj(info.book, info.chapter);
+            if (fresh != null) {
+                info.content = fresh;
+            }
+        } catch (Throwable ignored) {
         }
         ImageCfg cfg = loadImageCfg(a);
         boolean byChapters = "chapters".equals(cfg.autoScope);
@@ -3418,7 +4147,7 @@ public final class AiInsert {
         // 后续章节：按章数或补足张数
         if (byChapters || added < limit) {
             int chaptersDone = 0;
-            int last = info.index + (byChapters ? limit : 10);
+            int last = info.index + (byChapters ? limit : 1);
             for (int i = info.index + 1; i <= last; i++) {
                 if (!byChapters && added >= limit) {
                     break;
@@ -3473,7 +4202,9 @@ public final class AiInsert {
                 }
             }
         }
-        imgDispatch(a);
+        if (dispatch) {
+            imgDispatch(a);
+        }
         if (!quiet) {
             if (added == 0) {
                 toast(a, "当前页之后没有待生成的卡片");
@@ -3485,7 +4216,14 @@ public final class AiInsert {
     }
 
     private static void autoImageTick(Activity a) {
+        if (imageStopRequested) {
+            return;
+        }
         ImageCfg cfg = loadImageCfg(a);
+        if (imageQueueDirty) {
+            rebuildImageQueue(a);
+            return;
+        }
         if (!cfg.autoEnabled) {
             return;
         }
@@ -3502,8 +4240,7 @@ public final class AiInsert {
         if (!a.hasWindowFocus()) {
             return;
         }
-        collectImageTasks(a, true);
-        imgDispatch(a);
+        collectImageTasks(a, true, true);
     }
 
     private static void runSingleImage(final Activity a, final Info info,
@@ -3632,6 +4369,391 @@ public final class AiInsert {
     }
 
     private static void manageImage(final Activity a, final boolean readMode) {
+        final ImageCfg c = loadImageCfg(a);
+        final boolean ld = "localdream".equals(providerKey(c.provider));
+        final boolean remote = "remote".equals(providerKey(c.provider));
+        String status = providerName(c.provider)
+                + (remote ? "" : " · " + ("normal".equals(c.mode) || ld ? "正常" : "极简"))
+                + (remote ? "" : " · " + c.width + "×" + c.height);
+        Sheet sh = new Sheet(a, "生图设置", status);
+        sh.section("来源与参数");
+        sh.row("◈", "来源", providerName(c.provider), false, new Runnable() {
+            @Override
+            public void run() {
+                chooseProvider(a, c, readMode);
+            }
+        });
+        if (remote) {
+            sh.row("▦", "接口配置（JSON）", "url / body / image_path / format", false, new Runnable() {
+                @Override
+                public void run() {
+                    editRemoteConfig(a, c, readMode);
+                }
+            });
+        } else {
+            if (!ld) {
+                sh.row("◉", "模式", "normal".equals(c.mode) ? "正常（发全部参数）" : "极简（只发 prompt）",
+                        true, new Runnable() {
+                    @Override
+                    public void run() {
+                        c.mode = "normal".equals(c.mode) ? "minimal" : "normal";
+                        try {
+                            saveImageCfg(a, c);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        manageImage(a, readMode);
+                    }
+                });
+            }
+            sh.row("▣", "尺寸", c.width + "×" + c.height, false, new Runnable() {
+                @Override
+                public void run() {
+                    if (ld) {
+                        chooseSizeLd(a, c, readMode);
+                    } else {
+                        chooseSize(a, c, readMode);
+                    }
+                }
+            });
+            if (ld) {
+                sh.row("◐", "宽高比", c.aspect.length() == 0 ? "不指定" : c.aspect, false, new Runnable() {
+                    @Override
+                    public void run() {
+                        chooseAspect(a, c, readMode);
+                    }
+                });
+                sh.row("◑", "调度器", c.scheduler, false, new Runnable() {
+                    @Override
+                    public void run() {
+                        chooseSchedulerLd(a, c, readMode);
+                    }
+                });
+            }
+            sh.row("▨", "负向词", brief(c.negative), false, new Runnable() {
+                @Override
+                public void run() {
+                    editDialog(a, "负向词", c.negative, readMode, new TextCallback() {
+                        @Override
+                        public void onText(String v) {
+                            c.negative = v;
+                            try {
+                                saveImageCfg(a, c);
+                            } catch (Throwable t) {
+                                showError(a, "保存失败", t);
+                            }
+                        }
+                    });
+                }
+            });
+            sh.row("◇", "步数", String.valueOf(c.steps), false, new Runnable() {
+                @Override
+                public void run() {
+                    inputInt(a, "步数（1~60）", c.steps, 1, 60, new IntCallback() {
+                        @Override
+                        public void onInt(int v) {
+                            c.steps = v;
+                            try {
+                                saveImageCfg(a, c);
+                            } catch (Throwable t) {
+                                showError(a, "保存失败", t);
+                            }
+                            manageImage(a, readMode);
+                        }
+                    });
+                }
+            });
+            sh.row("◆", "CFG", String.valueOf(c.cfg), false, new Runnable() {
+                @Override
+                public void run() {
+                    inputCfg(a, c, readMode);
+                }
+            });
+            sh.row("◷", "超时", c.timeoutSec + " 秒", false, new Runnable() {
+                @Override
+                public void run() {
+                    inputInt(a, "超时（60~3600 秒）", c.timeoutSec, 60, 3600, new IntCallback() {
+                        @Override
+                        public void onInt(int v) {
+                            c.timeoutSec = v;
+                            try {
+                                saveImageCfg(a, c);
+                            } catch (Throwable t) {
+                                showError(a, "保存失败", t);
+                            }
+                            manageImage(a, readMode);
+                        }
+                    });
+                }
+            });
+        }
+
+        sh.section("队列与自动");
+        sh.row("▶", "自动生图", c.autoEnabled ? "开" : "关", true, new Runnable() {
+            @Override
+            public void run() {
+                c.autoEnabled = !c.autoEnabled;
+                try {
+                    saveImageCfg(a, c);
+                } catch (Throwable t) {
+                    showError(a, "保存失败", t);
+                }
+                toast(a, c.autoEnabled ? "自动生图已开" : "自动生图已关");
+                manageImage(a, readMode);
+            }
+        });
+        sh.row("◔", "生图间隔", (c.intervalMs / 1000.0) + " 秒", false, new Runnable() {
+            @Override
+            public void run() {
+                inputInterval(a, c, readMode);
+            }
+        });
+        sh.row("▷", "提前量", ("chapters".equals(c.autoScope) ? c.autoAhead + " 章" : c.autoAhead + " 张"),
+                false, new Runnable() {
+            @Override
+            public void run() {
+                chooseAhead(a, c, readMode);
+            }
+        });
+
+        sh.section("显示");
+        sh.row("▤", "图片显示", displayModeName(c.displayMode), false, new Runnable() {
+            @Override
+            public void run() {
+                chooseDisplayMode(a, c, readMode);
+            }
+        });
+
+        sh.section("测试与说明");
+        sh.row("▷", "测试生图", "固定提示词出一张", true, new Runnable() {
+            @Override
+            public void run() {
+                testImage(a);
+            }
+        });
+        sh.row("◍", "生图设置说明", "来源/参数/队列", false, new Runnable() {
+            @Override
+            public void run() {
+                showHelp(a, "生图设置说明",
+                        "来源：Hex / LocalDream / 远程，参数互相独立。\n"
+                        + "极简：只发 prompt；正常：发尺寸、步数、CFG 等。\n"
+                        + "自动生图：阅读时按提前量自动补图。\n"
+                        + "生图间隔：两张图之间至少隔多久。\n"
+                        + "提前量：向前预生成几张（或几章）。");
+            }
+        });
+        sh.show();
+    }
+
+    private static void manageAuto(final Activity a, final boolean readMode) {
+        final Cfg c = loadConfig(a);
+        final AutoCfg au = c.auto;
+        String status = (au.promptEnabled ? "自动配词开" : "自动配词关")
+                + " · " + ("words".equals(au.mode) ? "按块" : "按章节");
+        Sheet sh = new Sheet(a, "自动模式", status);
+
+        sh.section("总开关");
+        sh.row("▶", "自动配词", au.promptEnabled ? "开" : "关", true, new Runnable() {
+            @Override
+            public void run() {
+                au.promptEnabled = !au.promptEnabled;
+                try {
+                    saveConfig(a, c);
+                } catch (Throwable t) {
+                    showError(a, "保存失败", t);
+                }
+                manageAuto(a, readMode);
+            }
+        });
+        if (readMode) {
+            sh.row("↻", "立即检查一次", "按当前阅读位置", true, new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        autoTick(a, true);
+                        toast(a, "已检查一次");
+                    } catch (Throwable t) {
+                        showError(a, "检查失败", t);
+                    }
+                }
+            });
+        }
+
+        sh.section("章节模式");
+        sh.row("▤", "预配章数", au.prefetch + " 章", false, new Runnable() {
+            @Override
+            public void run() {
+                inputInt(a, "预配章数（1~10）", au.prefetch, 1, 10, new IntCallback() {
+                    @Override
+                    public void onInt(int v) {
+                        au.prefetch = v;
+                        try {
+                            saveConfig(a, c);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        manageAuto(a, readMode);
+                    }
+                });
+            }
+        });
+        sh.row("◷", "单章上限", au.chapterLimit + " 字", false, new Runnable() {
+            @Override
+            public void run() {
+                inputInt(a, "单章上限（5000~100000 字）", au.chapterLimit, 5000, 100000, new IntCallback() {
+                    @Override
+                    public void onInt(int v) {
+                        au.chapterLimit = v;
+                        try {
+                            saveConfig(a, c);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        manageAuto(a, readMode);
+                    }
+                });
+            }
+        });
+        sh.row("◫", "最大并发", String.valueOf(au.concurrency), false, new Runnable() {
+            @Override
+            public void run() {
+                inputInt(a, "最大并发（1~4）", au.concurrency, 1, 4, new IntCallback() {
+                    @Override
+                    public void onInt(int v) {
+                        au.concurrency = v;
+                        try {
+                            saveConfig(a, c);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        manageAuto(a, readMode);
+                    }
+                });
+            }
+        });
+        sh.row("▣", "自动缓存", au.autoCache ? "开" : "关", true, new Runnable() {
+            @Override
+            public void run() {
+                au.autoCache = !au.autoCache;
+                try {
+                    saveConfig(a, c);
+                } catch (Throwable t) {
+                    showError(a, "保存失败", t);
+                }
+                manageAuto(a, readMode);
+            }
+        });
+
+        sh.section("块模式");
+        sh.row("◈", "配词模式", "words".equals(au.mode) ? "按块" : "按章节", true, new Runnable() {
+            @Override
+            public void run() {
+                au.mode = "words".equals(au.mode) ? "chapters" : "words";
+                try {
+                    saveConfig(a, c);
+                } catch (Throwable t) {
+                    showError(a, "保存失败", t);
+                }
+                manageAuto(a, readMode);
+            }
+        });
+        sh.row("▦", "块大小", au.chunkSize + " 字", false, new Runnable() {
+            @Override
+            public void run() {
+                inputInt(a, "块大小（1000~5000 字）", au.chunkSize, 1000, 5000, new IntCallback() {
+                    @Override
+                    public void onInt(int v) {
+                        au.chunkSize = v;
+                        try {
+                            saveConfig(a, c);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        manageAuto(a, readMode);
+                    }
+                });
+            }
+        });
+        sh.row("▧", "前方块数", au.aheadChunks + " 块", false, new Runnable() {
+            @Override
+            public void run() {
+                inputInt(a, "前方块数（1~7）", au.aheadChunks, 1, 7, new IntCallback() {
+                    @Override
+                    public void onInt(int v) {
+                        au.aheadChunks = v;
+                        try {
+                            saveConfig(a, c);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        manageAuto(a, readMode);
+                    }
+                });
+            }
+        });
+
+        sh.section("重试与提示");
+        sh.row("↻", "最大重试", au.retries + " 次", false, new Runnable() {
+            @Override
+            public void run() {
+                inputInt(a, "最大重试次数（0~5）", au.retries, 0, 5, new IntCallback() {
+                    @Override
+                    public void onInt(int v) {
+                        au.retries = v;
+                        try {
+                            saveConfig(a, c);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        manageAuto(a, readMode);
+                    }
+                });
+            }
+        });
+        sh.row("◷", "重试间隔", au.retryDelay + " 秒", false, new Runnable() {
+            @Override
+            public void run() {
+                inputInt(a, "重试间隔（5~300 秒）", au.retryDelay, 5, 300, new IntCallback() {
+                    @Override
+                    public void onInt(int v) {
+                        au.retryDelay = v;
+                        try {
+                            saveConfig(a, c);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        manageAuto(a, readMode);
+                    }
+                });
+            }
+        });
+        sh.row("◍", "失败提示", au.failHint ? "开" : "关", true, new Runnable() {
+            @Override
+            public void run() {
+                au.failHint = !au.failHint;
+                try {
+                    saveConfig(a, c);
+                } catch (Throwable t) {
+                    showError(a, "保存失败", t);
+                }
+                manageAuto(a, readMode);
+            }
+        });
+        sh.row("◍", "自动模式说明", "参数含义与推荐值", false, new Runnable() {
+            @Override
+            public void run() {
+                showHelp(a, "自动模式说明",
+                        "按章节：一章一次请求，适合普通章节。\n"
+                        + "按块：按块发送，适合超长章节。\n"
+                        + "单章上限：超过后自动切块。\n"
+                        + "块大小/前方块数：块模式的切块与提前量。\n"
+                        + "重试：失败后的次数与间隔。");
+            }
+        });
+        sh.show();
+    }
+
+    private static void manageImageLegacy(final Activity a, final boolean readMode) {
         final ImageCfg c = loadImageCfg(a);
         String key = providerKey(c.provider);
         java.util.ArrayList<String> labels = new java.util.ArrayList<String>();
@@ -3941,7 +5063,6 @@ public final class AiInsert {
                 Iterator<String> keys = meta.keys();
                 while (keys.hasNext()) {
                     String k = keys.next();
-                    srcs.add(k);
                     JSONObject o = meta.optJSONObject(k);
                     if (o != null) {
                         String im = o.optString("image_src", "");
@@ -3992,7 +5113,6 @@ public final class AiInsert {
                 Iterator<String> keys = meta.keys();
                 while (keys.hasNext()) {
                     String k = keys.next();
-                    srcs.add(k);
                     JSONObject o = meta.optJSONObject(k);
                     if (o != null) {
                         String im = o.optString("image_src", "");
@@ -4197,6 +5317,18 @@ public final class AiInsert {
         }, "ai-clean").start();
     }
 
+    private static String restoreImageTag(Activity a, Object book, String content, String src) {
+        String tag = "<img src=\"" + src + "\">";
+        if (!content.contains(tag)) {
+            tag = "<img src='" + src + "'>";
+            if (!content.contains(tag)) {
+                return content;
+            }
+        }
+        String card = cardForImage(a, book, src);
+        return content.replace(tag, card);
+    }
+
     private static void removeTagsForBook(Activity a, Object book, java.util.HashSet<String> srcs,
                                           boolean isCurrent) {
         String bookUrl = bookUrlOf(book);
@@ -4214,8 +5346,7 @@ public final class AiInsert {
                 }
                 String nc = content;
                 for (String src : srcs) {
-                    nc = nc.replace("<img src=\"" + src + "\">", "");
-                    nc = nc.replace("<img src='" + src + "'>", "");
+                    nc = restoreImageTag(a, book, nc, src);
                 }
                 if (nc.equals(content)) {
                     continue;
@@ -4239,9 +5370,11 @@ public final class AiInsert {
                     if (delta != 0) {
                         setJ0(oldJ + delta);
                     }
+                    markDirty(book, i);
                     scheduleReload(a, i);
                 } else {
                     writeContentObj(book, ch, nc);
+                    markDirty(book, i);
                 }
             } catch (Throwable ignored) {
             }
@@ -5316,6 +6449,7 @@ public final class AiInsert {
         String chunkKey;
         String chunkText;
         int chunkNo;
+        boolean manual;
         java.util.ArrayList<Seg> segs;
     }
 
@@ -5355,6 +6489,7 @@ public final class AiInsert {
             }
             lastPageTick = now;
             autoTickScheduled = true;
+            imageQueueDirty = true;
             if (autoHandler == null) {
                 autoHandler = new Handler(Looper.getMainLooper());
             }
@@ -5363,6 +6498,7 @@ public final class AiInsert {
                 public void run() {
                     autoTickScheduled = false;
                     try {
+                        refreshDirtyChapter(a);
                         autoTick(a, false);
                     } catch (Throwable t) {
                         log(a, "onPageChanged tick: " + t);
@@ -5374,9 +6510,35 @@ public final class AiInsert {
         }
     }
 
+    private static void markDirty(Object book, int index) {
+        try {
+            String bu = bookUrlOf(book);
+            if (bu.length() > 0) {
+                dirtyChapters.add(bu + "#" + index);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void refreshDirtyChapter(Activity a) {
+        try {
+            Info info = loadInfo();
+            if (info == null) {
+                return;
+            }
+            String key = bookUrlOf(info.book) + "#" + info.index;
+            if (dirtyChapters.remove(key)) {
+                reloadChapter(info.index);
+                refreshReaderView(a);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static void startAutoPoll(Activity a) {
         autoAct = a;
         FooterStatus.reset();
+        imageQueueDirty = true;
         // 活动重建后清理可能卡死的队列键
         autoQueued.clear();
         autoPending.clear();
@@ -5694,6 +6856,7 @@ public final class AiInsert {
                 scheduleReload(a, chIdx);
             } else {
                 writeContentObj(t.book, ch, rr.content);
+                markDirty(t.book, chIdx);
                 if (chIdx == currentIndex() + 1) {
                     clearChapterField("o0");
                 } else if (chIdx == currentIndex() - 1) {
@@ -5872,6 +7035,7 @@ public final class AiInsert {
                                         scheduleReload(a, t.index);
                                     } else {
                                         writeContentObj(t.book, t.chapter, r.content);
+                                        markDirty(t.book, t.index);
                                     }
                                 }
                                 JSONObject st = loadState(a, t.bookUrl);
@@ -6146,7 +7310,7 @@ public final class AiInsert {
         return v < lo ? lo : (v > hi ? hi : v);
     }
 
-    private static void manageAuto(final Activity a, final boolean readMode) {
+    private static void manageAutoLegacy(final Activity a, final boolean readMode) {
         final Cfg c = loadConfig(a);
         final AutoCfg au = c.auto;
         List<String> il = new ArrayList<String>();
@@ -6901,14 +8065,14 @@ public final class AiInsert {
                             }
                             String pre = content.substring(0, j);
                             String post = content.substring(j);
-                            String newPre = before ? clearSelected(pre, img, word) : pre;
-                            String newPost = after ? clearSelected(post, img, word) : post;
+                            String newPre = before ? clearSelected(a, book, pre, img, word) : pre;
+                            String newPost = after ? clearSelected(a, book, post, img, word) : post;
                             nc = newPre + newPost;
                             if (before) {
                                 newJ = oldJ + (newPre.length() - pre.length());
                             }
                         } else {
-                            nc = clearSelected(content, img, word);
+                            nc = clearSelected(a, book, content, img, word);
                         }
                         if (nc.equals(content)) {
                             continue;
@@ -6925,6 +8089,7 @@ public final class AiInsert {
                         removedTags += (content.length() - nc.length());
                         changedChapters++;
                         writeContentObj(book, ch, nc);
+                        markDirty(book, idx);
                         if (idx == cur) {
                             scheduleReload(a, cur);
                         } else if (idx == cur + 1) {
@@ -6976,6 +8141,103 @@ public final class AiInsert {
                 .show();
     }
 
+    private static String extractImgSrc(String tag) {
+        try {
+            Matcher m = Pattern.compile("src=['\"]([^'\"]+)['\"]").matcher(tag);
+            if (m.find()) {
+                return m.group(1);
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private static String cardForImage(Activity a, Object book, String imgSrc) {
+        try {
+            File dir = imageFileFor(book, "ai://img/x.png").getParentFile().getParentFile();
+            File mf = new File(dir, "ai_images.json");
+            if (!mf.exists()) {
+                return "";
+            }
+            synchronized (META_LOCK) {
+                JSONObject root = new JSONObject(readText(mf));
+                Iterator<String> keys = root.keys();
+                String promptKey = null;
+                JSONObject entry = null;
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    JSONObject o = root.optJSONObject(k);
+                    if (o != null && imgSrc.equals(o.optString("image_src", ""))) {
+                        promptKey = k;
+                        entry = o;
+                        break;
+                    }
+                }
+                if (entry == null || promptKey == null) {
+                    return "";
+                }
+                String prompt = entry.optString("prompt", "");
+                String anchor = entry.optString("anchor", "");
+                String cardSrc = promptKey;
+                try {
+                    File cf = imageFileFor(book, cardSrc);
+                    if (!cf.exists() && prompt.length() > 0) {
+                        String tag = PromptCard.render(a, CardStyle.from(a), book, prompt, anchor);
+                        String ns = extractImgSrc(tag);
+                        if (ns.length() > 0) {
+                            root.remove(promptKey);
+                            cardSrc = ns;
+                            entry.put("anchor", anchor);
+                            entry.put("prompt", prompt);
+                            root.put(cardSrc, entry);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                entry.remove("image_src");
+                entry.put("status", "prompt");
+                writeText(mf, root.toString(2));
+                return "<img src=\"" + cardSrc + "\">";
+            }
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String restoreCards(Activity a, Object book, String content) {
+        try {
+            Matcher m = P_IMG_TAG.matcher(content);
+            StringBuilder sb = new StringBuilder();
+            int last = 0;
+            while (m.find()) {
+                String tag = m.group();
+                String src = extractImgSrc(tag);
+                String card = src.length() == 0 ? "" : cardForImage(a, book, src);
+                sb.append(content, last, m.start());
+                sb.append(card);
+                last = m.end();
+            }
+            sb.append(content, last, content.length());
+            return sb.toString();
+        } catch (Throwable t) {
+            return content;
+        }
+    }
+
+    private static String clearSelected(Activity a, Object book, String s, boolean img, boolean word) {
+        if (img && !word) {
+            s = restoreCards(a, book, s);
+        }
+        if (img) {
+            s = P_IMG_TAG.matcher(s).replaceAll("");
+        }
+        if (word) {
+            s = P_PROMPT_TAG.matcher(s).replaceAll("");
+            s = P_BLOCK.matcher(s).replaceAll("");
+        }
+        return s;
+    }
+
     private static void clearInChapter(final Activity a, int which) {
         try {
             final Info info = loadInfo();
@@ -6984,6 +8246,9 @@ public final class AiInsert {
                 return;
             }
             String c = info.content;
+            if (which == 1) {
+                c = restoreCards(a, info.book, c);
+            }
             if (which == 0 || which == 2) {
                 c = Pattern.compile("<img[^>]*src=['\"]ai://prompt/[^'\"]*['\"][^>]*>")
                         .matcher(c).replaceAll("");
@@ -6999,6 +8264,7 @@ public final class AiInsert {
             }
             writeContent(info, c);
             reloadChapter(info.index);
+            refreshReaderView(a);
             toast(a, "已清除并重载");
         } catch (Throwable t) {
             showError(a, "清除失败", t);
