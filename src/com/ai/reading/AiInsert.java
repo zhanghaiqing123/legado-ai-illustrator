@@ -144,6 +144,7 @@ public final class AiInsert {
     }
 
     private static Sheet activeSheet;
+    private static final java.util.ArrayList<Sheet> sheetStack = new java.util.ArrayList<Sheet>();
 
     private static int attrColor(Activity a, int attr, int def) {
         try {
@@ -170,9 +171,19 @@ public final class AiInsert {
         final int subColor;
         final int headingColor;
         final int directColor;
+        boolean closing;
+        String kind = "";
+        boolean subPage;
+        boolean readMode;
 
         Sheet(Activity a, String title, String status) {
+            this(a, title, status, false, false);
+        }
+
+        Sheet(Activity a, String title, String status, boolean subPage, boolean readMode) {
             this.a = a;
+            this.subPage = subPage;
+            this.readMode = readMode;
             int bgColor = attrColor(a, android.R.attr.colorBackground, 0xFFFFFFFF);
             int lum = ((bgColor >> 16) & 0xff) + ((bgColor >> 8) & 0xff) + (bgColor & 0xff);
             boolean dark = lum < 384;
@@ -204,14 +215,19 @@ public final class AiInsert {
             head.addView(tvTitle, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             TextView close = new TextView(a);
-            close.setText("✕");
+            close.setText(subPage ? "‹" : "✕");
             close.setTextSize(16);
             close.setTextColor(subColor);
             close.setPadding(dp(a, 8), dp(a, 4), dp(a, 8), dp(a, 4));
             close.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    d.dismiss();
+                    if (subPage) {
+                        dismissNow();
+                        showMenu(a, readMode);
+                    } else {
+                        dismiss();
+                    }
                 }
             });
             head.addView(close);
@@ -241,7 +257,7 @@ public final class AiInsert {
             root.addView(sv, lp);
 
             d.setContentView(root);
-            d.setCanceledOnTouchOutside(true);
+            d.setCanceledOnTouchOutside(false);
             android.view.Window w = d.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(0x00000000));
@@ -361,6 +377,10 @@ public final class AiInsert {
 
         void show() {
             activeSheet = this;
+            closing = false;
+            root.setAlpha(0f);
+            root.setTranslationY(dp(a, 24));
+            root.animate().alpha(1f).translationY(0f).setDuration(220).start();
             d.setOnDismissListener(new DialogInterface.OnDismissListener() {
                 @Override
                 public void onDismiss(DialogInterface di) {
@@ -372,11 +392,51 @@ public final class AiInsert {
             d.show();
         }
 
-        void dismiss() {
+        void dismissNow() {
+            closing = true;
             try {
                 d.dismiss();
             } catch (Throwable ignored) {
             }
+        }
+
+        void dismiss() {
+            if (closing) {
+                return;
+            }
+            closing = true;
+            try {
+                d.dismiss();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void dismissActiveSheet() {
+        Sheet sh = activeSheet;
+        activeSheet = null;
+        if (sh != null) {
+            sh.dismissNow();
+        }
+    }
+
+    private static void post(final Activity a, final Runnable r) {
+        try {
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (a == null || a.isFinishing()) {
+                        return;
+                    }
+                    try {
+                        r.run();
+                    } catch (Throwable t) {
+                        log(a, "post: " + t);
+                    }
+                }
+            }, 150);
+        } catch (Throwable t) {
+            r.run();
         }
     }
 
@@ -391,9 +451,16 @@ public final class AiInsert {
     }
 
     private static void showMenu(final Activity a, final boolean readMode) {
-        if (activeSheet != null) {
-            activeSheet.dismiss();
-        }
+        post(a, new Runnable() {
+            @Override
+            public void run() {
+                showMenuNow(a, readMode);
+            }
+        });
+    }
+
+    private static void showMenuNow(final Activity a, final boolean readMode) {
+        dismissActiveSheet();
         Cfg cfg = loadConfig(a);
         Info info = null;
         if (readMode) {
@@ -807,6 +874,52 @@ public final class AiInsert {
     // ================= 阅读页 UI =================
 
     /** 由 ReadBookActivity.onPostCreate 调用：插第 5 个底部图标。 */
+    public static void installAbout(final Activity a) {
+        if (a == null) {
+            return;
+        }
+        try {
+            a.getWindow().getDecorView().postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        int id = resId(a, "ll_about", "id");
+                        View v = id == 0 ? null : a.findViewById(id);
+                        if (!(v instanceof LinearLayout)) {
+                            return;
+                        }
+                        LinearLayout ll = (LinearLayout) v;
+                        if (ll.findViewWithTag("ai_about") != null) {
+                            return;
+                        }
+                        TextView tv = new TextView(a);
+                        tv.setTag("ai_about");
+                        tv.setTextSize(12);
+                        tv.setPadding(0, dp(a, 8), 0, dp(a, 4));
+                        tv.setText("AI 插图版 2.2.0\n"
+                                + "GitHub：zhanghaiqing123/legado-ai-illustrator\n"
+                                + "基于 Legado 3.26.042717 · DSHA + DeepSeek v4.1 Flash");
+                        tv.setClickable(true);
+                        tv.setOnClickListener(new View.OnClickListener() {
+                            @Override
+                            public void onClick(View v) {
+                                try {
+                                    Intent i = new Intent(Intent.ACTION_VIEW,
+                                            android.net.Uri.parse("https://github.com/zhanghaiqing123/legado-ai-illustrator"));
+                                    a.startActivity(i);
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        });
+                        ll.addView(tv);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }, 300L);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void installReadUi(final Activity a) {
         try {
             if (a == null || a.isFinishing()) {
@@ -2007,13 +2120,12 @@ public final class AiInsert {
     private static void managePresets(final Activity a, final boolean readMode) {
         final Cfg c = loadConfig(a);
         final List<File> files = listPresets(a);
-        String[] items = new String[files.size() + 3];
+        String[] items = new String[files.size() + 2];
         for (int i = 0; i < files.size(); i++) {
             String n = files.get(i).getName();
             items[i] = (n.equals(c.activePreset) ? "● " : "○ ") + n;
         }
-        items[items.length - 3] = "＋ 新建高级预设";
-        items[items.length - 2] = "＋ 新建简单预设";
+        items[items.length - 2] = "＋ 新建预设";
         items[items.length - 1] = "配图数量设定：每 " + c.charsPerImage + " 字一张";
         AlertDialog d = new AlertDialog.Builder(a)
                 .setTitle("预设")
@@ -2022,22 +2134,30 @@ public final class AiInsert {
                     public void onClick(DialogInterface dlg, int which) {
                         try {
                             if (which == files.size()) {
-                                newPreset(a, c, readMode, true);
+                                new AlertDialog.Builder(a)
+                                        .setTitle("新建预设")
+                                        .setItems(new String[]{"高级预设（JSON messages）",
+                                                "简单预设（SYSTEM + USER）"},
+                                                new DialogInterface.OnClickListener() {
+                                                    @Override
+                                                    public void onClick(DialogInterface dd, int w) {
+                                                        try {
+                                                            newPreset(a, c, readMode, w == 0);
+                                                        } catch (Throwable t) {
+                                                            showError(a, "新建失败", t);
+                                                        }
+                                                    }
+                                                })
+                                        .setNegativeButton("取消", null)
+                                        .show();
                                 return;
                             }
                             if (which == files.size() + 1) {
-                                newPreset(a, c, readMode, false);
-                                return;
-                            }
-                            if (which == files.size() + 2) {
                                 presetCharsDialog(a, c, readMode);
                                 return;
                             }
                             File f = files.get(which);
-                            c.activePreset = f.getName();
-                            saveConfig(a, c);
-                            toast(a, "已选择：" + f.getName());
-                            reopen(a, readMode);
+                            editPresetFile(a, c, f, readMode);
                         } catch (Throwable t) {
                             showError(a, "操作失败", t);
                         }
@@ -2574,6 +2694,7 @@ public final class AiInsert {
     private static final class ImageCfg {
         String provider = "hex";
         String base = "http://127.0.0.1:8081";
+        String token = "";
         String mode = "minimal";
         String negative = "worst quality, low quality, bad anatomy";
         int steps = 6;
@@ -2582,6 +2703,7 @@ public final class AiInsert {
         int height = 640;
         String sampler = "euler";
         String scheduler = "sgm_uniform";
+        String loras = "";
         String aspect = "";
         int timeoutSec = 80;
         String remoteConfig = "";
@@ -2598,6 +2720,9 @@ public final class AiInsert {
         if ("localdream".equals(p)) {
             return "localdream";
         }
+        if ("nightmare".equals(p)) {
+            return "nightmare";
+        }
         if ("remote".equals(p) || "custom".equals(p)) {
             return "remote";
         }
@@ -2609,6 +2734,8 @@ public final class AiInsert {
             return;
         }
         c.base = sec.optString("base_url", c.base);
+        c.token = sec.optString("token", c.token);
+        c.loras = sec.optString("loras", c.loras);
         c.mode = sec.optString("mode", c.mode);
         c.negative = sec.optString("negative", c.negative);
         c.steps = sec.optInt("steps", c.steps);
@@ -2638,7 +2765,16 @@ public final class AiInsert {
                 sec = o.optJSONObject("hex");
             }
             fillProvider(c, sec);
-            if ("localdream".equals(key) && sec == null) {
+            if ("nightmare".equals(key) && sec == null) {
+                c.base = "http://127.0.0.1:8820";
+                c.token = "";
+                c.steps = 20;
+                c.cfg = 7.5;
+                c.sampler = "DPM++ 2M";
+                c.negative = "lowres, bad anatomy, worst quality, low quality";
+                c.width = 1024;
+                c.height = 1024;
+            } else if ("localdream".equals(key) && sec == null) {
                 c.steps = 20;
                 c.cfg = 7.5;
                 c.scheduler = "dpm";
@@ -2682,6 +2818,8 @@ public final class AiInsert {
         o.put("provider", c.provider);
         JSONObject sec = new JSONObject();
         sec.put("base_url", c.base);
+        sec.put("token", c.token);
+        sec.put("loras", c.loras);
         sec.put("mode", c.mode);
         sec.put("negative", c.negative);
         sec.put("steps", c.steps);
@@ -2708,6 +2846,197 @@ public final class AiInsert {
         cl.put("limit", c.cleanLimit);
         o.put("cleanup", cl);
         writeText(f, o.toString(2));
+    }
+
+    private static ImgResult nightmareGenerate(Activity a, ImageCfg c, String prompt) throws Exception {
+        String base = c.base == null ? "" : c.base.trim();
+        if (base.length() == 0) {
+            throw new Exception("Nightmare 地址为空");
+        }
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        String url = base + "/sdapi/v1/txt2img";
+        JSONObject body = new JSONObject();
+        body.put("prompt", prompt);
+        body.put("negative_prompt", c.negative == null ? "" : c.negative);
+        body.put("steps", c.steps);
+        body.put("cfg_scale", c.cfg);
+        body.put("width", c.width);
+        body.put("height", c.height);
+        body.put("sampler_name", c.sampler);
+        body.put("batch_size", 1);
+        if (c.loras != null && c.loras.trim().length() > 0) {
+            return nightmareRun(c, base, prompt);
+        }
+        if (c.scheduler != null && c.scheduler.length() > 0) {
+            body.put("scheduler", c.scheduler);
+        }
+        String resp = null;
+        String auth = c.token == null ? "" : c.token.trim();
+        if (auth.length() > 0) {
+            resp = nightmarePost(url, body, "Bearer " + auth, c.timeoutSec);
+        }
+        if (resp == null) {
+            resp = nightmarePost(url, body, null, c.timeoutSec);
+        }
+        JSONObject o = new JSONObject(resp);
+        JSONArray arr = o.optJSONArray("images");
+        if (arr == null || arr.length() == 0) {
+            throw new Exception("Nightmare 没有返回图片");
+        }
+        byte[] raw = Base64.decode(arr.optString(0), Base64.DEFAULT);
+        ImgResult r = new ImgResult();
+        r.png = raw;
+        r.width = c.width;
+        r.height = c.height;
+        return r;
+    }
+
+    private static ImgResult nightmareRun(ImageCfg c, String base, String prompt) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("flow", "txt2img");
+        body.put("prompt", prompt);
+        body.put("negative", c.negative == null ? "" : c.negative);
+        body.put("steps", c.steps);
+        body.put("cfg", c.cfg);
+        body.put("width", c.width);
+        body.put("height", c.height);
+        body.put("scheduler", nightmareSchedulerValue(c));
+        if (c.loras != null && c.loras.trim().length() > 0) {
+            body.put("loras", c.loras.trim());
+        }
+        String token = c.token == null ? "" : c.token.trim();
+        String auth = token.length() == 0 ? null : ("Bearer " + token);
+        String resp;
+        try {
+            resp = nightmarePost(base + "/run", body, auth, c.timeoutSec);
+        } catch (Exception e) {
+            String msg = shortMsg(e);
+            if (msg.contains("scheduler") && body.has("scheduler")) {
+                body.remove("scheduler");
+                resp = nightmarePost(base + "/run", body, auth, c.timeoutSec);
+            } else {
+                throw e;
+            }
+        }
+        JSONObject o = new JSONObject(resp);
+        JSONArray results = o.optJSONArray("results");
+        if (results == null || results.length() == 0) {
+            throw new Exception("Nightmare /run 没有返回结果");
+        }
+        JSONObject r0 = results.optJSONObject(0);
+        String path = r0 == null ? "" : r0.optString("url", "");
+        if (path.length() == 0) {
+            throw new Exception("Nightmare /run 结果没有 url");
+        }
+        if (path.startsWith("/")) {
+            path = base + path;
+        }
+        byte[] png = nightmareGetBytes(path, auth, c.timeoutSec);
+        ImgResult r = new ImgResult();
+        r.png = png;
+        r.width = c.width;
+        r.height = c.height;
+        return r;
+    }
+
+    private static String nightmareSamplerBase(String s) {
+        if (s == null) {
+            return "euler";
+        }
+        String v = s.trim();
+        if ("Euler".equalsIgnoreCase(v)) return "euler";
+        if ("Euler A".equalsIgnoreCase(v)) return "euler_a";
+        if (v.startsWith("Heun")) return "heun";
+        if ("DPM++ 2M".equalsIgnoreCase(v)) return "dpm++2m";
+        if ("DPM++ 2M SDE".equalsIgnoreCase(v)) return "dpm++2m_sde";
+        if ("ER-SDE".equalsIgnoreCase(v)) return "er_sde";
+        if ("Res Multistep".equalsIgnoreCase(v)) return "res_multistep";
+        if ("iPNDM".equalsIgnoreCase(v)) return "ipndm";
+        if ("LCM".equalsIgnoreCase(v)) return "lcm";
+        return "euler";
+    }
+
+    private static String nightmareScheduleSuffix(String s) {
+        if (s == null) return "";
+        String v = s.trim();
+        if ("Karras".equalsIgnoreCase(v)) return "_karras";
+        if ("Exponential".equalsIgnoreCase(v)) return "_exponential";
+        if ("SGM Uniform".equalsIgnoreCase(v)) return "_sgm_uniform";
+        if ("Bong Tangent".equalsIgnoreCase(v)) return "_bong_tangent";
+        if ("Simple".equalsIgnoreCase(v) || "简单".equals(v)) return "_simple";
+        if ("Beta".equalsIgnoreCase(v)) return "_beta";
+        if ("Linear Quadratic".equalsIgnoreCase(v) || "线性二次".equals(v)) return "_linear_quadratic";
+        if ("Beta57".equalsIgnoreCase(v)) return "_beta57";
+        if ("Radiance Shift".equalsIgnoreCase(v)) return "_radiance_shift";
+        return "";
+    }
+
+    private static String nightmareSchedulerValue(ImageCfg c) {
+        String base = nightmareSamplerBase(c.sampler);
+        String suffix = nightmareScheduleSuffix(c.scheduler);
+        if ("lcm".equals(base)) {
+            suffix = "";
+        }
+        return base + suffix;
+    }
+
+    private static byte[] nightmareGetBytes(String url, String auth, int timeoutSec) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(Math.max(60, timeoutSec) * 1000);
+        conn.setRequestMethod("GET");
+        if (auth != null) {
+            conn.setRequestProperty("Authorization", auth);
+        }
+        int code = conn.getResponseCode();
+        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+        if (code < 200 || code >= 300) {
+            throw new Exception("下载结果失败 HTTP " + code + "\n" + briefLong(readAll(is), 400));
+        }
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = is.read(buf)) > 0) {
+            bos.write(buf, 0, n);
+        }
+        return bos.toByteArray();
+    }
+
+    private static String nightmarePost(String url, JSONObject body, String auth, int timeoutSec) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(Math.max(60, timeoutSec) * 1000);
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        if (auth != null) {
+            conn.setRequestProperty("Authorization", auth);
+        }
+        byte[] b = body.toString().getBytes("UTF-8");
+        conn.setFixedLengthStreamingMode(b.length);
+        OutputStream os = conn.getOutputStream();
+        try {
+            os.write(b);
+        } finally {
+            os.close();
+        }
+        int code = conn.getResponseCode();
+        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+        String resp = readAll(is);
+        if (code == 401 || code == 403) {
+            if (auth != null && auth.startsWith("Bearer ")) {
+                String basic = "Basic " + Base64.encodeToString(
+                        ("user:" + auth.substring(7)).getBytes("UTF-8"), Base64.NO_WRAP);
+                return nightmarePost(url, body, basic, timeoutSec);
+            }
+            throw new Exception("Nightmare 鉴权失败（HTTP " + code + "）");
+        }
+        if (code < 200 || code >= 300) {
+            throw new Exception("Nightmare HTTP " + code + "\n" + briefLong(resp, 500));
+        }
+        return resp;
     }
 
     private static ImgResult remoteGenerate(Activity a, ImageCfg c, String prompt) throws Exception {
@@ -2896,7 +3225,10 @@ public final class AiInsert {
 
     private static String providerName(String p) {
         if ("localdream".equals(p)) {
-            return "LocalDream";
+            return "LocalDream / TurnipDream";
+        }
+        if ("nightmare".equals(p)) {
+            return "Nightmare";
         }
         if ("remote".equals(p) || "custom".equals(p)) {
             return "远程 / 自定义端口";
@@ -2905,6 +3237,9 @@ public final class AiInsert {
     }
 
     private static ImgResult hexGenerate(Activity a, ImageCfg c, String prompt, ProgressCb cb) throws Exception {
+        if ("nightmare".equals(providerKey(c.provider))) {
+            return nightmareGenerate(a, c, prompt);
+        }
         if ("remote".equals(providerKey(c.provider))) {
             return remoteGenerate(a, c, prompt);
         }
@@ -4369,13 +4704,25 @@ public final class AiInsert {
     }
 
     private static void manageImage(final Activity a, final boolean readMode) {
+        post(a, new Runnable() {
+            @Override
+            public void run() {
+                manageImageNow(a, readMode);
+            }
+        });
+    }
+
+    private static void manageImageNow(final Activity a, final boolean readMode) {
+        dismissActiveSheet();
         final ImageCfg c = loadImageCfg(a);
         final boolean ld = "localdream".equals(providerKey(c.provider));
+        final boolean nm = "nightmare".equals(providerKey(c.provider));
         final boolean remote = "remote".equals(providerKey(c.provider));
         String status = providerName(c.provider)
-                + (remote ? "" : " · " + ("normal".equals(c.mode) || ld ? "正常" : "极简"))
+                + (remote || nm ? "" : " · " + ("normal".equals(c.mode) || ld ? "正常" : "极简"))
                 + (remote ? "" : " · " + c.width + "×" + c.height);
-        Sheet sh = new Sheet(a, "生图设置", status);
+        Sheet sh = new Sheet(a, "生图设置", status, true, readMode);
+        sh.kind = "image";
         sh.section("来源与参数");
         sh.row("◈", "来源", providerName(c.provider), false, new Runnable() {
             @Override
@@ -4383,6 +4730,43 @@ public final class AiInsert {
                 chooseProvider(a, c, readMode);
             }
         });
+        if (nm) {
+            sh.row("▦", "地址", c.base, false, new Runnable() {
+                @Override
+                public void run() {
+                    editDialog(a, "Nightmare 地址（通常 http://127.0.0.1:8820）", c.base,
+                            readMode, new TextCallback() {
+                                @Override
+                                public void onText(String v) {
+                                    c.base = v.trim();
+                                    try {
+                                        saveImageCfg(a, c);
+                                    } catch (Throwable t) {
+                                        showError(a, "保存失败", t);
+                                    }
+                                    manageImage(a, readMode);
+                                }
+                            });
+                }
+            });
+            sh.row("◇", "Token", c.token.length() == 0 ? "未填写" : "已填写", false, new Runnable() {
+                @Override
+                public void run() {
+                    editDialog(a, "Nightmare Token", c.token, readMode, new TextCallback() {
+                        @Override
+                        public void onText(String v) {
+                            c.token = v.trim();
+                            try {
+                                saveImageCfg(a, c);
+                            } catch (Throwable t) {
+                                showError(a, "保存失败", t);
+                            }
+                            manageImage(a, readMode);
+                        }
+                    });
+                }
+            });
+        }
         if (remote) {
             sh.row("▦", "接口配置（JSON）", "url / body / image_path / format", false, new Runnable() {
                 @Override
@@ -4391,7 +4775,7 @@ public final class AiInsert {
                 }
             });
         } else {
-            if (!ld) {
+            if (!ld && !nm) {
                 sh.row("◉", "模式", "normal".equals(c.mode) ? "正常（发全部参数）" : "极简（只发 prompt）",
                         true, new Runnable() {
                     @Override
@@ -4427,6 +4811,27 @@ public final class AiInsert {
                     @Override
                     public void run() {
                         chooseSchedulerLd(a, c, readMode);
+                    }
+                });
+            }
+            if (nm) {
+                sh.row("◑", "采样器", c.sampler, false, new Runnable() {
+                    @Override
+                    public void run() {
+                        chooseNightmareSampler(a, c, readMode);
+                    }
+                });
+                sh.row("◒", "调度器", c.scheduler, false, new Runnable() {
+                    @Override
+                    public void run() {
+                        chooseNightmareScheduler(a, c, readMode);
+                    }
+                });
+                sh.row("◇", "LoRA（可选）", c.loras.length() == 0 ? "未设置" : c.loras,
+                        false, new Runnable() {
+                    @Override
+                    public void run() {
+                        editLoraDialog(a, c, readMode);
                     }
                 });
             }
@@ -4546,11 +4951,22 @@ public final class AiInsert {
     }
 
     private static void manageAuto(final Activity a, final boolean readMode) {
+        post(a, new Runnable() {
+            @Override
+            public void run() {
+                manageAutoNow(a, readMode);
+            }
+        });
+    }
+
+    private static void manageAutoNow(final Activity a, final boolean readMode) {
+        dismissActiveSheet();
         final Cfg c = loadConfig(a);
         final AutoCfg au = c.auto;
         String status = (au.promptEnabled ? "自动配词开" : "自动配词关")
                 + " · " + ("words".equals(au.mode) ? "按块" : "按章节");
-        Sheet sh = new Sheet(a, "自动模式", status);
+        Sheet sh = new Sheet(a, "自动模式", status, true, readMode);
+        sh.kind = "auto";
 
         sh.section("总开关");
         sh.row("▶", "自动配词", au.promptEnabled ? "开" : "关", true, new Runnable() {
@@ -4949,13 +5365,15 @@ public final class AiInsert {
     }
 
     private static void chooseProvider(final Activity a, final ImageCfg c, final boolean readMode) {
-        final String[] names = new String[]{ic("Hex（8081）"), ic("LocalDream（兼容 Hex）"), ic("远程 / 自定义端口")};
+        final String[] names = new String[]{ic("Hex（8081）"), ic("LocalDream / TurnipDream（兼容 Hex）"),
+                ic("Nightmare（8820 / A1111）"), ic("远程 / 自定义端口")};
         new AlertDialog.Builder(a)
                 .setTitle("生图来源")
                 .setItems(names, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which) {
-                        String p = which == 0 ? "hex" : (which == 1 ? "localdream" : "remote");
+                        String p = which == 0 ? "hex" : (which == 1 ? "localdream"
+                                : (which == 2 ? "nightmare" : "remote"));
                         try {
                             // 只改根配置，各来源的参数各自保留
                             File f = new File(base(a), "ai_image.json");
@@ -4971,13 +5389,97 @@ public final class AiInsert {
                 .show();
     }
 
+    private static void editLoraDialog(final Activity a, final ImageCfg c, final boolean readMode) {
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = dp(a, 16);
+        box.setPadding(p, dp(a, 8), p, dp(a, 8));
+        TextView tip = new TextView(a);
+        tip.setText("示例：Turbo-ANIMA-v4.safetensors@0.8\n"
+                + "多个用英文逗号分隔；@ 后是权重，可省略（默认 1.0）。");
+        tip.setTextSize(12);
+        tip.setPadding(0, 0, 0, dp(a, 8));
+        box.addView(tip);
+        final EditText et = new EditText(a);
+        et.setText(c.loras);
+        et.setSingleLine(false);
+        et.setMinLines(3);
+        et.setGravity(Gravity.TOP | Gravity.START);
+        et.setTypeface(Typeface.MONOSPACE);
+        et.setTextSize(12);
+        box.addView(et);
+        new AlertDialog.Builder(a)
+                .setTitle("LoRA 文件名")
+                .setView(box)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        c.loras = et.getText().toString().trim();
+                        try {
+                            saveImageCfg(a, c);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        manageImage(a, readMode);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private static void chooseNightmareSampler(final Activity a, final ImageCfg c, final boolean readMode) {
+        final String[] names = new String[]{
+                "Euler", "Euler A", "Heun (2x slower)", "DPM++ 2M", "DPM++ 2M SDE",
+                "ER-SDE", "Res Multistep", "iPNDM", "LCM"};
+        final String[] values = new String[]{
+                "Euler", "Euler A", "Heun", "DPM++ 2M", "DPM++ 2M SDE",
+                "ER-SDE", "Res Multistep", "iPNDM", "LCM"};
+        new AlertDialog.Builder(a)
+                .setTitle("采样器（Nightmare）")
+                .setItems(names, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        c.sampler = values[which];
+                        try {
+                            saveImageCfg(a, c);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        manageImage(a, readMode);
+                    }
+                })
+                .show();
+    }
+
+    private static void chooseNightmareScheduler(final Activity a, final ImageCfg c, final boolean readMode) {
+        final String[] names = new String[]{
+                "普通", "Karras", "Exponential", "SGM Uniform", "Bong Tangent",
+                "简单", "Beta", "线性二次", "Beta57", "Radiance Shift"};
+        final String[] values = new String[]{
+                "Normal", "Karras", "Exponential", "SGM Uniform", "Bong Tangent",
+                "Simple", "Beta", "Linear Quadratic", "Beta57", "Radiance Shift"};
+        new AlertDialog.Builder(a)
+                .setTitle("调度器（Nightmare）")
+                .setItems(names, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        c.scheduler = values[which];
+                        try {
+                            saveImageCfg(a, c);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        manageImage(a, readMode);
+                    }
+                })
+                .show();
+    }
+
     private static void chooseSchedulerLd(final Activity a, final ImageCfg c, final boolean readMode) {
         final String[] names = new String[]{
-                "dpm（DPM++ 2M）", "dpm_karras", "dpm_sde", "dpm_sde_karras",
-                "euler", "euler_a", "euler_karras", "euler_a_karras", "lcm"};
+                "Euler A", "Euler", "LCM", "DPM++ 2M", "DPM++ 2M SDE"};
         final String[] values = new String[]{
-                "dpm", "dpm_karras", "dpm_sde", "dpm_sde_karras",
-                "euler", "euler_a", "euler_karras", "euler_a_karras", "lcm"};
+                "euler_a", "euler", "lcm", "dpm", "dpm_sde"};
         new AlertDialog.Builder(a)
                 .setTitle("调度器（LocalDream）")
                 .setItems(names, new DialogInterface.OnClickListener() {
@@ -5748,27 +6250,61 @@ public final class AiInsert {
     }
 
     private static void inputCustomSize(final Activity a, final ImageCfg c, final boolean readMode) {
-        final EditText et = new EditText(a);
-        et.setHint("宽x高，例如 1152x768");
-        et.setSingleLine(true);
-        et.setText(c.width + "x" + c.height);
+        final LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(a, 16);
+        box.setPadding(pad, dp(a, 8), pad, dp(a, 8));
+
+        final TextView wLabel = new TextView(a);
+        wLabel.setTextSize(14);
+        box.addView(wLabel);
+        final android.widget.SeekBar wBar = new android.widget.SeekBar(a);
+        wBar.setMax(31);
+        int wp = Math.max(0, Math.min(31, c.width / 64 - 1));
+        wBar.setProgress(wp);
+        wLabel.setText("宽度：" + ((wp + 1) * 64));
+        box.addView(wBar);
+
+        final TextView hLabel = new TextView(a);
+        hLabel.setTextSize(14);
+        hLabel.setPadding(0, dp(a, 12), 0, 0);
+        box.addView(hLabel);
+        final android.widget.SeekBar hBar = new android.widget.SeekBar(a);
+        hBar.setMax(31);
+        int hp = Math.max(0, Math.min(31, c.height / 64 - 1));
+        hBar.setProgress(hp);
+        hLabel.setText("高度：" + ((hp + 1) * 64));
+        box.addView(hBar);
+
+        wBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar sb, int progress, boolean fromUser) {
+                wLabel.setText("宽度：" + ((progress + 1) * 64));
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {}
+        });
+        hBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar sb, int progress, boolean fromUser) {
+                hLabel.setText("高度：" + ((progress + 1) * 64));
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {}
+        });
+
         new AlertDialog.Builder(a)
-                .setTitle("自定义尺寸（256~2048，16 的倍数）")
-                .setView(et)
+                .setTitle("自定义尺寸（64~2048，步进 64）")
+                .setView(box)
                 .setPositiveButton("确定", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which) {
+                        c.width = (wBar.getProgress() + 1) * 64;
+                        c.height = (hBar.getProgress() + 1) * 64;
                         try {
-                            String[] p = et.getText().toString().trim().toLowerCase().split("x");
-                            int w = Integer.parseInt(p[0].trim());
-                            int h = Integer.parseInt(p[1].trim());
-                            w = Math.max(256, Math.min(2048, (w / 16) * 16));
-                            h = Math.max(256, Math.min(2048, (h / 16) * 16));
-                            c.width = w;
-                            c.height = h;
                             saveImageCfg(a, c);
                         } catch (Throwable t) {
-                            toast(a, "格式：宽x高，例如 1152x768");
+                            showError(a, "保存失败", t);
                         }
                         manageImage(a, readMode);
                     }
@@ -8322,12 +8858,7 @@ public final class AiInsert {
                 })
                 .setNegativeButton("取消", null)
                 .show();
-        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override
-            public void onDismiss(DialogInterface dlg) {
-                reopen(a, readMode);
-            }
-        });
+
     }
 
     private static void showText(Activity a, String title, String text) {
@@ -8362,12 +8893,7 @@ public final class AiInsert {
                 .setView(sv)
                 .setPositiveButton("关闭", null)
                 .show();
-        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override
-            public void onDismiss(DialogInterface dlg) {
-                reopen(a, readMode);
-            }
-        });
+
     }
 
     private static void toast(Activity a, String s) {
