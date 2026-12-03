@@ -896,7 +896,7 @@ public final class AiInsert {
                         tv.setTag("ai_about");
                         tv.setTextSize(12);
                         tv.setPadding(0, dp(a, 8), 0, dp(a, 4));
-                        tv.setText("AI 插图版 2.2.0\n"
+                        tv.setText("AI 插图版 2.2.2\n"
                                 + "GitHub：zhanghaiqing123/legado-ai-illustrator\n"
                                 + "基于 Legado 3.26.042717 · DSHA + DeepSeek v4.1 Flash");
                         tv.setClickable(true);
@@ -1569,57 +1569,128 @@ public final class AiInsert {
     }
 
     private static void manageProfiles(final Activity a, final boolean readMode) {
+        post(a, new Runnable() {
+            @Override
+            public void run() {
+                manageProfilesNow(a, readMode);
+            }
+        });
+    }
+
+    private static void manageProfilesNow(final Activity a, final boolean readMode) {
+        dismissActiveSheet();
         final Cfg c = loadConfig(a);
-        String[] names = new String[c.profiles.size() + 1];
+        Sheet sh = new Sheet(a, "API 配置管理", "当前：" + c.activeProfile, true, readMode);
+        sh.kind = "profiles";
         for (int i = 0; i < c.profiles.size(); i++) {
-            Profile p = c.profiles.get(i);
-            names[i] = (p.name.equals(c.activeProfile) ? "● " : "○ ") + p.name;
+            final Profile p = c.profiles.get(i);
+            final boolean active = p.name.equals(c.activeProfile);
+            sh.row("◈", p.name, (active ? "当前 · " : "") + p.model, false,
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            profileActions(a, c, p, readMode);
+                        }
+                    });
         }
-        names[names.length - 1] = "＋ 新建 API 配置";
-        AlertDialog d = new AlertDialog.Builder(a)
-                .setTitle("API 配置")
-                .setItems(names, new DialogInterface.OnClickListener() {
+        sh.row("＋", "新建 API 配置", "简单填空 / 纯 JSON", true, new Runnable() {
+            @Override
+            public void run() {
+                newProfileFlow(a, c, readMode);
+            }
+        });
+        sh.show();
+    }
+
+    private static void profileActions(final Activity a, final Cfg c, final Profile p,
+                                       final boolean readMode) {
+        String[] acts = new String[]{"设为当前", "简单编辑", "JSON 编辑", "重命名", "删除"};
+        new AlertDialog.Builder(a)
+                .setTitle(p.name)
+                .setItems(acts, new DialogInterface.OnClickListener() {
                     @Override
-                    public void onClick(DialogInterface dlg, int which) {
-                        try {
-                            if (which == c.profiles.size()) {
-                                newProfileFlow(a, c, readMode);
-                                return;
-                            }
-                            Profile p = c.profiles.get(which);
-                            if (p.name.equals(c.activeProfile)) {
-                                new AlertDialog.Builder(a)
-                                        .setTitle("编辑 API 配置")
-                                        .setItems(new String[]{ic("简单编辑（填空）"), ic("纯 JSON 编辑")},
-                                                new DialogInterface.OnClickListener() {
-                                                    @Override
-                                                    public void onClick(DialogInterface dd, int w) {
-                                                        if (w == 0) {
-                                                            simpleProfileFlow(a, c, readMode, p);
-                                                        } else {
-                                                            editProfileFlow(a, c, p, readMode);
-                                                        }
-                                                    }
-                                                })
-                                        .setNegativeButton("取消", null)
-                                        .show();
-                            } else {
-                                c.activeProfile = p.name;
+                    public void onClick(DialogInterface d, int which) {
+                        if (which == 0) {
+                            c.activeProfile = p.name;
+                            try {
                                 saveConfig(a, c);
-                                toast(a, "已切换到：" + p.name);
-                                reopen(a, readMode);
+                            } catch (Throwable t) {
+                                showError(a, "保存失败", t);
                             }
-                        } catch (Throwable t) {
-                            showError(a, "切换失败", t);
+                            toast(a, "已切换到：" + p.name);
+                            manageProfiles(a, readMode);
+                        } else if (which == 1) {
+                            simpleProfileFlow(a, c, readMode, p);
+                        } else if (which == 2) {
+                            editProfileFlow(a, c, p, readMode);
+                        } else if (which == 3) {
+                            renameProfile(a, c, p, readMode);
+                        } else if (which == 4) {
+                            deleteProfile(a, c, p, readMode);
                         }
                     }
                 })
-                .setNegativeButton("返回", new DialogInterface.OnClickListener() {
+                .show();
+    }
+
+    private static void renameProfile(final Activity a, final Cfg c, final Profile p,
+                                      final boolean readMode) {
+        final EditText et = new EditText(a);
+        et.setSingleLine(true);
+        et.setText(p.name);
+        new AlertDialog.Builder(a)
+                .setTitle("重命名 API 配置")
+                .setView(et)
+                .setPositiveButton("确定", new DialogInterface.OnClickListener() {
                     @Override
-                    public void onClick(DialogInterface dlg, int which) {
-                        reopen(a, readMode);
+                    public void onClick(DialogInterface d, int which) {
+                        String n = et.getText().toString().trim();
+                        if (n.length() == 0) {
+                            toast(a, "名称不能为空");
+                            return;
+                        }
+                        boolean wasActive = p.name.equals(c.activeProfile);
+                        p.name = n;
+                        if (wasActive) {
+                            c.activeProfile = n;
+                        }
+                        try {
+                            saveConfig(a, c);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        manageProfiles(a, readMode);
                     }
                 })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private static void deleteProfile(final Activity a, final Cfg c, final Profile p,
+                                      final boolean readMode) {
+        if (c.profiles.size() <= 1) {
+            toast(a, "至少保留一个 API 配置");
+            return;
+        }
+        new AlertDialog.Builder(a)
+                .setTitle("删除 API 配置")
+                .setMessage("确定删除「" + p.name + "」？")
+                .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        c.profiles.remove(p);
+                        if (p.name.equals(c.activeProfile)) {
+                            c.activeProfile = c.profiles.get(0).name;
+                        }
+                        try {
+                            saveConfig(a, c);
+                        } catch (Throwable t) {
+                            showError(a, "保存失败", t);
+                        }
+                        manageProfiles(a, readMode);
+                    }
+                })
+                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -1796,13 +1867,13 @@ public final class AiInsert {
                         } catch (Throwable t) {
                             showError(a, "保存失败", t);
                         }
-                        reopen(a, readMode);
+                        manageProfiles(a, readMode);
                     }
                 })
                 .setNegativeButton("取消", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which) {
-                        reopen(a, readMode);
+                        manageProfiles(a, readMode);
                     }
                 })
                 .show();
@@ -1945,13 +2016,13 @@ public final class AiInsert {
                         } catch (Throwable t) {
                             showError(a, "保存失败", t);
                         }
-                        reopen(a, readMode);
+                        manageProfiles(a, readMode);
                     }
                 })
                 .setNegativeButton("取消", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dlg, int which) {
-                        reopen(a, readMode);
+                        manageProfiles(a, readMode);
                     }
                 });
         if (!isNew && c.profiles.size() > 1) {
@@ -2695,6 +2766,7 @@ public final class AiInsert {
         String provider = "hex";
         String base = "http://127.0.0.1:8081";
         String token = "";
+        String loraBase = "http://127.0.0.1:8082";
         String mode = "minimal";
         String negative = "worst quality, low quality, bad anatomy";
         int steps = 6;
@@ -2704,6 +2776,7 @@ public final class AiInsert {
         String sampler = "euler";
         String scheduler = "sgm_uniform";
         String loras = "";
+        String loraNames = "";
         String aspect = "";
         int timeoutSec = 80;
         String remoteConfig = "";
@@ -2723,6 +2796,9 @@ public final class AiInsert {
         if ("nightmare".equals(p)) {
             return "nightmare";
         }
+        if ("turnipdream".equals(p)) {
+            return "turnipdream";
+        }
         if ("remote".equals(p) || "custom".equals(p)) {
             return "remote";
         }
@@ -2735,7 +2811,9 @@ public final class AiInsert {
         }
         c.base = sec.optString("base_url", c.base);
         c.token = sec.optString("token", c.token);
+        c.loraBase = sec.optString("lora_base", c.loraBase);
         c.loras = sec.optString("loras", c.loras);
+        c.loraNames = sec.optString("lora_names", c.loraNames);
         c.mode = sec.optString("mode", c.mode);
         c.negative = sec.optString("negative", c.negative);
         c.steps = sec.optInt("steps", c.steps);
@@ -2765,7 +2843,17 @@ public final class AiInsert {
                 sec = o.optJSONObject("hex");
             }
             fillProvider(c, sec);
-            if ("nightmare".equals(key) && sec == null) {
+            if ("turnipdream".equals(key) && sec == null) {
+                c.base = "http://127.0.0.1:8081";
+                c.loraBase = "http://127.0.0.1:8082";
+                c.steps = 20;
+                c.cfg = 7.5;
+                c.scheduler = "dpm";
+                c.negative = "lowres, bad anatomy, worst quality, low quality";
+                c.width = 1024;
+                c.height = 1024;
+                c.loraNames = "";
+            } else if ("nightmare".equals(key) && sec == null) {
                 c.base = "http://127.0.0.1:8820";
                 c.token = "";
                 c.steps = 20;
@@ -2819,7 +2907,9 @@ public final class AiInsert {
         JSONObject sec = new JSONObject();
         sec.put("base_url", c.base);
         sec.put("token", c.token);
+        sec.put("lora_base", c.loraBase);
         sec.put("loras", c.loras);
+        sec.put("lora_names", c.loraNames);
         sec.put("mode", c.mode);
         sec.put("negative", c.negative);
         sec.put("steps", c.steps);
@@ -2846,6 +2936,68 @@ public final class AiInsert {
         cl.put("limit", c.cleanLimit);
         o.put("cleanup", cl);
         writeText(f, o.toString(2));
+    }
+
+    private static JSONObject turnipApplyLora(ImageCfg c) throws Exception {
+        String base = c.loraBase == null ? "" : c.loraBase.trim();
+        if (base.length() == 0) {
+            base = "http://127.0.0.1:8082";
+        }
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        JSONObject body = new JSONObject();
+        JSONArray arr = new JSONArray();
+        String[] parts = c.loraNames.split(",");
+        for (int i = 0; i < parts.length; i++) {
+            String n = parts[i].trim();
+            if (n.length() == 0) {
+                continue;
+            }
+            String name = n;
+            double strength = 1.0;
+            int at = n.lastIndexOf('@');
+            if (at > 0) {
+                try {
+                    strength = Double.parseDouble(n.substring(at + 1).trim());
+                    name = n.substring(0, at).trim();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (name.length() > 0) {
+                JSONObject o = new JSONObject();
+                o.put("name", name);
+                o.put("strength", strength);
+                arr.put(o);
+            }
+        }
+        body.put("loras", arr);
+        JSONObject resp = turnipPostJson(base + "/lora", body, c.timeoutSec);
+        return resp;
+    }
+
+    private static JSONObject turnipPostJson(String url, JSONObject body, int timeoutSec) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(Math.max(60, timeoutSec) * 1000);
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        byte[] b = body.toString().getBytes("UTF-8");
+        conn.setFixedLengthStreamingMode(b.length);
+        OutputStream os = conn.getOutputStream();
+        try {
+            os.write(b);
+        } finally {
+            os.close();
+        }
+        int code = conn.getResponseCode();
+        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+        String resp = readAll(is);
+        if (code < 200 || code >= 300) {
+            throw new Exception("TurnipDream LoRA HTTP " + code + "\n" + briefLong(resp, 600));
+        }
+        return new JSONObject(resp);
     }
 
     private static ImgResult nightmareGenerate(Activity a, ImageCfg c, String prompt) throws Exception {
@@ -3228,7 +3380,10 @@ public final class AiInsert {
             return "LocalDream / TurnipDream";
         }
         if ("nightmare".equals(p)) {
-            return "Nightmare";
+            return "🐴 Nightmare";
+        }
+        if ("turnipdream".equals(p)) {
+            return "🥕 TurnipDream";
         }
         if ("remote".equals(p) || "custom".equals(p)) {
             return "远程 / 自定义端口";
@@ -3256,6 +3411,15 @@ public final class AiInsert {
         }
         JSONObject body = new JSONObject();
         body.put("prompt", prompt);
+        if ("turnipdream".equals(providerKey(c.provider))
+                && c.loraNames != null && c.loraNames.trim().length() > 0) {
+            JSONObject lr = turnipApplyLora(c);
+            String dir = lr.optString("lora_dir", "");
+            if (dir.length() > 0) {
+                body.put("lora_dir", dir);
+                body.put("lora_strength", lr.optDouble("lora_strength", 1.0));
+            }
+        }
         try {
             File dd = new File(base(a), "ai_debug");
             if (!dd.exists()) {
@@ -3264,7 +3428,9 @@ public final class AiInsert {
             writeText(new File(dd, "last_image_request.json"), body.toString(2));
         } catch (Throwable ignored) {
         }
-        boolean normal = "normal".equals(c.mode) || "localdream".equals(providerKey(c.provider));
+        boolean normal = "normal".equals(c.mode)
+                || "localdream".equals(providerKey(c.provider))
+                || "turnipdream".equals(providerKey(c.provider));
         if (normal) {
             body.put("width", c.width);
             body.put("height", c.height);
@@ -4716,10 +4882,11 @@ public final class AiInsert {
         dismissActiveSheet();
         final ImageCfg c = loadImageCfg(a);
         final boolean ld = "localdream".equals(providerKey(c.provider));
+        final boolean td = "turnipdream".equals(providerKey(c.provider));
         final boolean nm = "nightmare".equals(providerKey(c.provider));
         final boolean remote = "remote".equals(providerKey(c.provider));
         String status = providerName(c.provider)
-                + (remote || nm ? "" : " · " + ("normal".equals(c.mode) || ld ? "正常" : "极简"))
+                + (remote || nm || td ? "" : " · " + ("normal".equals(c.mode) || ld ? "正常" : "极简"))
                 + (remote ? "" : " · " + c.width + "×" + c.height);
         Sheet sh = new Sheet(a, "生图设置", status, true, readMode);
         sh.kind = "image";
@@ -4775,7 +4942,7 @@ public final class AiInsert {
                 }
             });
         } else {
-            if (!ld && !nm) {
+            if (!ld && !nm && !td) {
                 sh.row("◉", "模式", "normal".equals(c.mode) ? "正常（发全部参数）" : "极简（只发 prompt）",
                         true, new Runnable() {
                     @Override
@@ -4793,7 +4960,7 @@ public final class AiInsert {
             sh.row("▣", "尺寸", c.width + "×" + c.height, false, new Runnable() {
                 @Override
                 public void run() {
-                    if (ld) {
+                    if (ld || td) {
                         chooseSizeLd(a, c, readMode);
                     } else {
                         chooseSize(a, c, readMode);
@@ -4811,6 +4978,55 @@ public final class AiInsert {
                     @Override
                     public void run() {
                         chooseSchedulerLd(a, c, readMode);
+                    }
+                });
+            }
+            if (td) {
+                sh.row("▦", "生图地址", c.base, false, new Runnable() {
+                    @Override
+                    public void run() {
+                        editDialog(a, "TurnipDream 生图地址（默认 8081）", c.base, readMode,
+                                new TextCallback() {
+                                    @Override
+                                    public void onText(String v) {
+                                        c.base = v.trim();
+                                        try {
+                                            saveImageCfg(a, c);
+                                        } catch (Throwable t) {
+                                            showError(a, "保存失败", t);
+                                        }
+                                    }
+                                });
+                    }
+                });
+                sh.row("◇", "LoRA 地址", c.loraBase, false, new Runnable() {
+                    @Override
+                    public void run() {
+                        editDialog(a, "TurnipDream LoRA 地址（默认 8082）", c.loraBase, readMode,
+                                new TextCallback() {
+                                    @Override
+                                    public void onText(String v) {
+                                        c.loraBase = v.trim();
+                                        try {
+                                            saveImageCfg(a, c);
+                                        } catch (Throwable t) {
+                                            showError(a, "保存失败", t);
+                                        }
+                                    }
+                                });
+                    }
+                });
+                sh.row("◑", "调度器", c.scheduler, false, new Runnable() {
+                    @Override
+                    public void run() {
+                        chooseSchedulerLd(a, c, readMode);
+                    }
+                });
+                sh.row("◇", "LoRA", c.loraNames.length() == 0 ? "未选择" : c.loraNames,
+                        false, new Runnable() {
+                    @Override
+                    public void run() {
+                        turnipLoraDialog(a, c, readMode);
                     }
                 });
             }
@@ -5365,15 +5581,17 @@ public final class AiInsert {
     }
 
     private static void chooseProvider(final Activity a, final ImageCfg c, final boolean readMode) {
-        final String[] names = new String[]{ic("Hex（8081）"), ic("LocalDream / TurnipDream（兼容 Hex）"),
-                ic("Nightmare（8820 / A1111）"), ic("远程 / 自定义端口")};
+        final String[] names = new String[]{ic("Hex（8081）"), ic("LocalDream（兼容 Hex）"),
+                "🥕 TurnipDream（8081 生图 / 8082 LoRA）", "🐴 Nightmare（8820 / A1111）",
+                ic("远程 / 自定义端口")};
         new AlertDialog.Builder(a)
                 .setTitle("生图来源")
                 .setItems(names, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which) {
                         String p = which == 0 ? "hex" : (which == 1 ? "localdream"
-                                : (which == 2 ? "nightmare" : "remote"));
+                                : (which == 2 ? "turnipdream"
+                                : (which == 3 ? "nightmare" : "remote")));
                         try {
                             // 只改根配置，各来源的参数各自保留
                             File f = new File(base(a), "ai_image.json");
@@ -5425,6 +5643,173 @@ public final class AiInsert {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    private static void turnipLoraDialog(final Activity a, final ImageCfg c, final boolean readMode) {
+        final ProgressDialog pd = ProgressDialog.show(a, "", "读取 LoRA 列表…", true, false);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String lb = c.loraBase == null ? "" : c.loraBase.trim();
+                    if (lb.length() == 0) {
+                        lb = "http://127.0.0.1:8082";
+                    }
+                    while (lb.endsWith("/")) {
+                        lb = lb.substring(0, lb.length() - 1);
+                    }
+                    HttpURLConnection conn = (HttpURLConnection) new URL(lb + "/loras").openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    String resp = readAll(conn.getInputStream());
+                    final JSONObject o = new JSONObject(resp);
+                    final boolean supported = o.optBoolean("supported", false);
+                    final JSONArray arr = o.optJSONArray("loras");
+                    final java.util.ArrayList<String> names = new java.util.ArrayList<String>();
+                    if (arr != null) {
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject x = arr.optJSONObject(i);
+                            if (x != null) {
+                                String n = x.optString("name", "");
+                                if (n.length() > 0) {
+                                    names.add(n);
+                                }
+                            }
+                        }
+                    }
+                    a.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            pd.dismiss();
+                            if (!supported) {
+                                toast(a, "当前模型不支持 LoRA");
+                                return;
+                            }
+                            if (names.isEmpty()) {
+                                toast(a, "没有已导入的 LoRA");
+                                return;
+                            }
+                            java.util.HashMap<String, Double> current = new java.util.HashMap<String, Double>();
+                            String text = c.loraNames;
+                            if (text == null || text.trim().length() == 0) {
+                                text = o.optString("selection", "");
+                            }
+                            String[] parts = text == null ? new String[0] : text.split(",");
+                            for (int i = 0; i < parts.length; i++) {
+                                String p = parts[i].trim();
+                                if (p.length() == 0) {
+                                    continue;
+                                }
+                                int at = p.lastIndexOf('@');
+                                String n = at > 0 ? p.substring(0, at).trim() : p;
+                                double w = 1.0;
+                                if (at > 0) {
+                                    try {
+                                        w = Double.parseDouble(p.substring(at + 1).trim());
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                                current.put(n, Double.valueOf(w));
+                            }
+
+                            LinearLayout box = new LinearLayout(a);
+                            box.setOrientation(LinearLayout.VERTICAL);
+                            int pad = dp(a, 16);
+                            box.setPadding(pad, dp(a, 6), pad, dp(a, 6));
+                            final java.util.ArrayList<android.widget.CheckBox> checks =
+                                    new java.util.ArrayList<android.widget.CheckBox>();
+                            final java.util.ArrayList<EditText> weights = new java.util.ArrayList<EditText>();
+                            for (int i = 0; i < names.size(); i++) {
+                                final String n = names.get(i);
+                                LinearLayout row = new LinearLayout(a);
+                                row.setOrientation(LinearLayout.HORIZONTAL);
+                                row.setGravity(Gravity.CENTER_VERTICAL);
+                                row.setPadding(0, dp(a, 4), 0, dp(a, 4));
+                                android.widget.CheckBox cb = new android.widget.CheckBox(a);
+                                cb.setText(n);
+                                cb.setTextSize(13);
+                                cb.setChecked(current.containsKey(n));
+                                cb.setLayoutParams(new LinearLayout.LayoutParams(0,
+                                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                                final EditText w = new EditText(a);
+                                w.setSingleLine(true);
+                                w.setInputType(InputType.TYPE_CLASS_NUMBER
+                                        | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+                                w.setTextSize(12);
+                                w.setHint("1.0");
+                                w.setText(String.valueOf(current.containsKey(n)
+                                        ? current.get(n) : Double.valueOf(1.0)));
+                                w.setEnabled(cb.isChecked());
+                                LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(dp(a, 56),
+                                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                                wlp.leftMargin = dp(a, 8);
+                                w.setLayoutParams(wlp);
+                                cb.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                                    @Override
+                                    public void onCheckedChanged(android.widget.CompoundButton b, boolean checked) {
+                                        w.setEnabled(checked);
+                                    }
+                                });
+                                row.addView(cb);
+                                row.addView(w);
+                                box.addView(row);
+                                checks.add(cb);
+                                weights.add(w);
+                            }
+                            ScrollView sv = new ScrollView(a);
+                            sv.addView(box);
+                            int h = (int) (a.getResources().getDisplayMetrics().heightPixels * 0.6f);
+                            sv.setLayoutParams(new ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, h));
+                            new AlertDialog.Builder(a)
+                                    .setTitle("选择 LoRA（勾选后可改权重）")
+                                    .setView(sv)
+                                    .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface d, int which) {
+                                            StringBuilder sb = new StringBuilder();
+                                            for (int i = 0; i < names.size(); i++) {
+                                                if (!checks.get(i).isChecked()) {
+                                                    continue;
+                                                }
+                                                double w = 1.0;
+                                                try {
+                                                    w = Double.parseDouble(weights.get(i).getText().toString().trim());
+                                                } catch (Throwable ignored) {
+                                                }
+                                                w = Math.max(0.0, Math.min(2.0, w));
+                                                if (sb.length() > 0) {
+                                                    sb.append(",");
+                                                }
+                                                sb.append(names.get(i));
+                                                if (Math.abs(w - 1.0) > 0.001) {
+                                                    sb.append("@").append(w);
+                                                }
+                                            }
+                                            c.loraNames = sb.toString();
+                                            try {
+                                                saveImageCfg(a, c);
+                                            } catch (Throwable t) {
+                                                showError(a, "保存失败", t);
+                                            }
+                                            manageImage(a, readMode);
+                                        }
+                                    })
+                                    .setNegativeButton("取消", null)
+                                    .show();
+                        }
+                    });
+                } catch (final Throwable t) {
+                    a.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            pd.dismiss();
+                            showError(a, "读取 LoRA 失败", t);
+                        }
+                    });
+                }
+            }
+        }, "turnip-loras").start();
     }
 
     private static void chooseNightmareSampler(final Activity a, final ImageCfg c, final boolean readMode) {
@@ -6315,14 +6700,17 @@ public final class AiInsert {
 
     private static void chooseSizeLd(final Activity a, final ImageCfg c, final boolean readMode) {
         final String[] names = new String[]{
-                "1024×1024（1:1）", "1024×768（4:3）", "768×1024（3:4）",
-                "1152×768（3:2）", "768×1152（2:3）", "1280×720（16:9）",
-                "720×1280（9:16）", "自定义尺寸"};
+                "512×512", "640×640", "768×768", "832×832", "1024×1024",
+                "768×512", "1024×768", "1280×832", "832×1216",
+                "1024×1536", "1536×1024", "1024×1792", "自定义尺寸"};
         final int[][] sizes = new int[][]{
-                {1024, 1024}, {1024, 768}, {768, 1024}, {1152, 768},
-                {768, 1152}, {1280, 720}, {720, 1280}, {0, 0}};
+                {512, 512}, {640, 640}, {768, 768}, {832, 832}, {1024, 1024},
+                {768, 512}, {1024, 768}, {1280, 832}, {832, 1216},
+                {1024, 1536}, {1536, 1024}, {1024, 1792}, {0, 0}};
         final String[] aspects = new String[]{
-                "1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16", ""};
+                "1:1", "1:1", "1:1", "1:1", "1:1",
+                "3:2", "4:3", "", "",
+                "2:3", "3:2", "", ""};
         new AlertDialog.Builder(a)
                 .setTitle("尺寸 / 比例")
                 .setItems(names, new DialogInterface.OnClickListener() {
@@ -6347,8 +6735,14 @@ public final class AiInsert {
     }
 
     private static void chooseSize(final Activity a, final ImageCfg c, final boolean readMode) {
-        final String[] names = new String[]{"768×512（3:2 横图）", "1024×576（16:9）", "512×512（方图）", "512×768（竖图）", "自定义尺寸"};
-        final int[][] sizes = new int[][]{{768, 512}, {1024, 576}, {512, 512}, {512, 768}, {0, 0}};
+        final String[] names = new String[]{
+                "512×512", "640×640", "768×768", "832×832", "1024×1024",
+                "768×512", "1024×768", "1280×832", "832×1216",
+                "1024×1536", "1536×1024", "1024×1792", "自定义尺寸"};
+        final int[][] sizes = new int[][]{
+                {512, 512}, {640, 640}, {768, 768}, {832, 832}, {1024, 1024},
+                {768, 512}, {1024, 768}, {1280, 832}, {832, 1216},
+                {1024, 1536}, {1536, 1024}, {1024, 1792}, {0, 0}};
         new AlertDialog.Builder(a)
                 .setTitle("尺寸")
                 .setItems(names, new DialogInterface.OnClickListener() {

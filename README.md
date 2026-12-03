@@ -70,7 +70,7 @@
 
 > ⚠️ 本 APK 使用自签名，**与官方阅读签名不同**。安装前请先备份，再卸载官方版；覆盖安装会失败。
 
-1. 下载 [`Legado-AI-Illustrator-v2.2.0.apk`](https://github.com/zhanghaiqing123/legado-ai-illustrator/releases/download/v2.2.0/Legado-AI-Illustrator-v2.2.0.apk)；
+1. 下载 [`Legado-AI-Illustrator-v2.2.2.apk`](https://github.com/zhanghaiqing123/legado-ai-illustrator/releases/download/v2.2.2/Legado-AI-Illustrator-v2.2.2.apk)；
 2. 卸载手机上的官方「阅读」；
 3. 安装 APK；
 4. 应用名仍显示「阅读」（底层是 Legado），只是安装包文件名改成了 `Legado-AI-Illustrator`。
